@@ -1,0 +1,43 @@
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\geometry{
+    a4paper,
+    margin=1in
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    filecolor=magenta,      
+    urlcolor=cyan,
+    pdftitle={Continuous Documentation Generation System (CDGS) Abstract},
+    pdfpagemode=FullScreen,
+}
+
+\title{\textbf{Continuous Documentation Generation System (CDGS): \\ An AI-Powered, Versioned, and Language-Agnostic Software Documentation Engine}}
+\author{\textbf{Project Team}}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+In the modern software engineering lifecycle, maintaining accurate, comprehensive, and up-to-date documentation is a persistent challenge. As codebases evolve rapidly under continuous integration and deployment (CI/CD) paradigms, manually authored documentation quickly becomes obsolete. This discrepancy creates technical debt, increases onboarding friction for new developers, and leads to communication gaps within engineering teams. To address these limitations, we propose the \textbf{Continuous Documentation Generation System (CDGS)}, an automated, AI-powered platform designed to synchronize documentation with source code changes in real time. 
+
+CDGS integrates directly with Git-based version control repositories (specifically GitHub) via webhooks to trigger asynchronous document-generation pipelines upon code push events. At the core of CDGS is a language-agnostic \textit{Universal Code Model} (UCM) parser. The UCM parses files across multiple programming languages (including TypeScript, Python, and Java) and database schemas, generating a unified semantic structure of the repository. Leveraging this UCM, the CDGS AI Engine utilizes Large Language Models (LLMs) to synthesize a variety of high-fidelity, context-aware artifacts, including project overviews, interactive API references, system architecture diagrams, database Entity-Relationship Diagrams (ERDs), testing strategies, and deployment guidelines. 
+
+Furthermore, the system introduces a specialized Quality Gate module that automatically audits generated documentation for completeness and correctness prior to publication. Verified artifacts are version-controlled and stored in a relational database (Supabase PostgreSQL), enabling developers to view historical snapshots, compare differences across commits, and perform documentation rollbacks. By fully automating the documentation lifecycle, CDGS significantly reduces developer cognitive load, eliminates manual upkeep overhead, and ensures that documentation remains a living, trustworthy asset aligned with the production codebase.
+\end{abstract}
+
+\vspace{0.5cm}
+\noindent \textbf{Keywords:} Continuous Documentation, Artificial Intelligence, LLMs, Universal Code Model, Software Engineering, Version Control, Webhooks, Supabase.
+
+\end{document}

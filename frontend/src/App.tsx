@@ -1,6 +1,8 @@
+import { useEffect } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { useAuth } from './hooks/useAuth'
+import { initTheme } from './lib/theme'
 import BaseLayout from './components/layout/BaseLayout'
 import ProtectedRoute from './components/ProtectedRoute'
 
@@ -13,11 +15,14 @@ import RepositoryDetailPage from './pages/RepositoryDetailPage'
 import ProfilePage from './pages/ProfilePage'
 
 /**
- * AuthInitialiser — calls useAuth once at the app root to populate the store.
- * Rendered as a child so it's inside BrowserRouter context.
+ * AuthInitialiser — populates auth store from httpOnly cookie on mount.
+ * ThemeInitialiser — ensures correct theme is applied after React hydration.
  */
-function AuthInitialiser() {
+function AppInitialiser() {
   useAuth()
+  useEffect(() => {
+    initTheme()
+  }, [])
   return null
 }
 
@@ -34,25 +39,27 @@ function AuthInitialiser() {
 export default function App() {
   return (
     <BrowserRouter>
-      {/* Initialise auth state from cookie on every page load */}
-      <AuthInitialiser />
+      <AppInitialiser />
 
-      {/* Global toast notifications */}
+      {/* Global toast notifications — theme-aware via CSS variables */}
       <Toaster
         position="top-right"
         toastOptions={{
           style: {
-            background: '#1a1a3e',
-            color: '#e2e8f0',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '12px',
-            fontSize: '14px',
+            background: 'var(--bg-surface, #0D1117)',
+            color: 'var(--text-primary, #F5F7FA)',
+            border: '1px solid var(--border, #202938)',
+            borderRadius: '8px',
+            fontSize: '13px',
+            fontFamily: 'Inter, system-ui, sans-serif',
+            boxShadow: '0 8px 24px -4px rgba(0,0,0,0.5)',
+            padding: '10px 14px',
           },
           success: {
-            iconTheme: { primary: '#10b981', secondary: '#1a1a3e' },
+            iconTheme: { primary: '#22C55E', secondary: 'var(--bg-surface, #0D1117)' },
           },
           error: {
-            iconTheme: { primary: '#f87171', secondary: '#1a1a3e' },
+            iconTheme: { primary: '#EF4444', secondary: 'var(--bg-surface, #0D1117)' },
           },
         }}
       />
@@ -64,7 +71,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
         </Route>
 
-        {/* Protected layout — redirects to /login if unauthenticated */}
+        {/* Protected layout */}
         <Route element={<BaseLayout />}>
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<DashboardPage />} />

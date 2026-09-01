@@ -1,9 +1,12 @@
-import { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { api, getErrorMessage } from '../lib/api'
 import type { Repository } from '../components/RepositoryCard'
 import FileViewerModal from '../components/FileViewerModal'
+import StatusPill from '../components/ui/StatusPill'
+import PipelineFlowGraph from '../components/pipeline/PipelineFlowGraph'
+import { AlertTriangle, ArrowLeft, Zap, RefreshCw, ExternalLink, Trash2, GitBranch, User, Calendar, Code2, Folder, FileCode2, GitCommit, Cpu, BarChart2, Search, Copy, Check, ChevronRight, Download } from 'lucide-react'
 
 interface LanguageItem {
   name: string
@@ -67,17 +70,6 @@ interface PipelineRunItem {
   retry_count: number
 }
 
-function getStageBadge(status: PipelineRunItem['status']) {
-  switch (status) {
-    case 'success': return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-    case 'running': return 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-    case 'queued': return 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-    case 'retrying': return 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-    case 'failed': return 'bg-red-500/10 text-red-400 border-red-500/20'
-    default: return 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-  }
-}
-
 const LANG_COLORS: Record<string, string> = {
   TypeScript: '#3178c6',
   JavaScript: '#f1e05a',
@@ -105,9 +97,87 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+interface DocArtifactViewerProps {
+  doc: DocArtifactItem
+  exportingPdf: boolean
+  onExportPdf: () => void
+  onCopy: () => void
+}
+
+/** Inline doc artifact viewer — professional, no emojis, Lucide icons */
+function DocArtifactViewer({ doc, exportingPdf, onExportPdf, onCopy }: DocArtifactViewerProps) {
+  const [copied, setCopied] = React.useState(false)
+  function handleCopy() {
+    onCopy()
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  return (
+    <div
+      className="rounded-[10px] overflow-hidden"
+      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+    >
+      {/* Header */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+        style={{ borderBottom: '1px solid var(--border)' }}
+      >
+        <div>
+          <div className="flex items-center gap-2 mb-0.5">
+            <span
+              className="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded-[3px]"
+              style={{ background: 'var(--accent-muted)', color: 'var(--accent)', border: '1px solid var(--border)' }}
+            >
+              {doc.doc_type}
+            </span>
+            <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>{doc.file_path}</span>
+          </div>
+          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{doc.title}</h2>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={onExportPdf}
+            className="btn btn-primary btn-sm"
+          >
+            {exportingPdf
+              ? <svg className="animate-spin w-3 h-3" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/></svg>
+              : <Download size={13} />}
+            {exportingPdf ? 'Exporting…' : 'Export PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="btn btn-secondary btn-sm"
+          >
+            {copied ? <Check size={12} style={{ color: 'var(--status-success)' }} /> : <Copy size={12} />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div
+        className="p-5 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-[620px] overflow-y-auto"
+        style={{
+          background: '#070A0F',
+          color: '#9AA4B2',
+          fontFamily: "'JetBrains Mono', 'Fira Code', ui-monospace, monospace",
+          fontSize: '12.5px',
+        }}
+      >
+        {doc.content}
+      </div>
+    </div>
+  )
+}
+
 /**
  * RepositoryDetailPage — /repositories/:id (protected)
- * Displays repository details, interactive directory tree, commits, and language breakdown.
+ * Comprehensive developer workspace: interactive directory explorer, commit timeline,
+ * multi-view documentation workbench, language analytics, and live pipeline execution visualizer.
  */
 export default function RepositoryDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -119,8 +189,8 @@ export default function RepositoryDetailPage() {
   const [activeTriggerSha, setActiveTriggerSha] = useState<string | 'header' | null>(null)
   const isRunningAny = activeTriggerSha !== null
 
-  // Tabs: 'tree' | 'commits' | 'languages' | 'docs' | 'pipeline'
-  const [activeTab, setActiveTab] = useState<'tree' | 'commits' | 'languages' | 'docs' | 'pipeline'>('tree')
+  // Tabs: 'docs' | 'tree' | 'commits' | 'pipeline' | 'languages'
+  const [activeTab, setActiveTab] = useState<'docs' | 'tree' | 'commits' | 'pipeline' | 'languages'>('docs')
 
   // Tab Data States
   const [languages, setLanguages] = useState<LanguageItem[]>([])
@@ -143,6 +213,7 @@ export default function RepositoryDetailPage() {
   const [pipelineRuns, setPipelineRuns] = useState<PipelineRunItem[]>([])
   const [loadingPipeline, setLoadingPipeline] = useState(false)
   const [backfillingAll, setBackfillingAll] = useState(false)
+  const [inspectedRunId, setInspectedRunId] = useState<string | null>(null)
 
   // Directory navigation state
   const [currentDir, setCurrentDir] = useState<string>('')
@@ -182,15 +253,8 @@ export default function RepositoryDetailPage() {
 
   // 2. Fetch Tab Data helper
   const loadTabData = useCallback(
-    (tab: 'tree' | 'commits' | 'languages' | 'docs' | 'pipeline', force = false) => {
+    (tab: 'tree' | 'commits' | 'languages' | 'docs' | 'pipeline', _force = false) => {
       if (!id) return
-
-      if (!force) {
-        if (tab === 'tree' && tree.length > 0) return
-        if (tab === 'commits' && commits.length > 0) return
-        if (tab === 'languages' && languages.length > 0) return
-        if (tab === 'docs' && docArtifacts.length > 0) return
-      }
 
       setLoadingTab(true)
       if (tab === 'docs') {
@@ -212,7 +276,7 @@ export default function RepositoryDetailPage() {
             }
           })
           .catch(() => {
-            toast.error('Failed to load generated documentation')
+            // soft fail if no docs generated yet
           })
           .finally(() => {
             setLoadingTab(false)
@@ -227,7 +291,10 @@ export default function RepositoryDetailPage() {
           .get<{ success: boolean; data: { runs: PipelineRunItem[]; total: number } }>(
             `/pipeline-runs?repositoryId=${id}&limit=20`,
           )
-          .then((res) => setPipelineRuns(res.data.data.runs ?? []))
+          .then((res) => {
+            const runs = res.data.data.runs ?? []
+            setPipelineRuns(runs)
+          })
           .catch(() => toast.error('Failed to load pipeline runs'))
           .finally(() => {
             setLoadingTab(false)
@@ -246,12 +313,10 @@ export default function RepositoryDetailPage() {
             setTotalLangBytes(res.data.data.totalBytes ?? 0)
           }
         })
-        .catch(() => {
-          // Soft error handling
-        })
+        .catch(() => {})
         .finally(() => setLoadingTab(false))
     },
-    [id, tree.length, commits.length, languages.length, docArtifacts.length],
+    [id],
   )
 
   function handleTabChange(tab: 'tree' | 'commits' | 'languages' | 'docs' | 'pipeline') {
@@ -259,9 +324,10 @@ export default function RepositoryDetailPage() {
     loadTabData(tab)
   }
 
-  // Load tree and languages once repo is available
+  // Load initial tab data once repo is available
   useEffect(() => {
     if (repo && id) {
+      loadTabData('docs')
       loadTabData('tree')
       loadTabData('languages')
     }
@@ -279,12 +345,23 @@ export default function RepositoryDetailPage() {
         .get<{ success: boolean; data: { runs: PipelineRunItem[] } }>(
           `/pipeline-runs?repositoryId=${id}&limit=20`,
         )
-        .then((res) => setPipelineRuns(res.data.data.runs ?? []))
+        .then((res) => {
+          const updatedRuns = res.data.data.runs ?? []
+          setPipelineRuns(updatedRuns)
+        })
         .catch(() => {})
     }, 4000)
 
     return () => clearInterval(interval)
   }, [activeTab, pipelineRuns, id])
+
+  // Derived inspected run
+  const inspectedRun = useMemo(() => {
+    if (!inspectedRunId) {
+      return pipelineRuns[0] ?? null
+    }
+    return pipelineRuns.find((r) => r.id === inspectedRunId) ?? pipelineRuns[0] ?? null
+  }, [pipelineRuns, inspectedRunId])
 
   async function handleRefresh() {
     if (!id) return
@@ -301,7 +378,7 @@ export default function RepositoryDetailPage() {
           setTotalLangBytes(res.data.data.totalBytes ?? 0)
         }),
       ])
-      toast.success('Repository data refreshed from GitHub!')
+      toast.success('Repository data synced from GitHub!')
     } catch (err: unknown) {
       toast.error(getErrorMessage(err, 'Failed to refresh repository data.'))
     } finally {
@@ -311,7 +388,7 @@ export default function RepositoryDetailPage() {
 
   async function handleDelete() {
     if (!repo) return
-    if (!window.confirm(`Disconnect "${repo.full_name}"? This only removes the local connection.`)) return
+    if (!window.confirm(`Disconnect "${repo.full_name}"? This only removes the local CDGS connection.`)) return
 
     setDeleting(true)
     try {
@@ -331,7 +408,7 @@ export default function RepositoryDetailPage() {
       const res = await api.post<{ success: boolean; message: string }>(`/repositories/${id}/trigger-pipeline`, {
         commitSha,
       })
-      toast.success(res.data.message || 'Pipeline run triggered successfully!')
+      toast.success(res.data.message || 'Pipeline run queued successfully!')
       setActiveTab('docs')
       setTimeout(() => {
         loadTabData('docs', true)
@@ -351,7 +428,7 @@ export default function RepositoryDetailPage() {
     }
 
     setExportingPdf(true)
-    const toastId = toast.loading('Generating professional PDF documentation report...')
+    const toastId = toast.loading('Compiling and rendering PDF documentation report...')
     try {
       const endpoint = selectedVersionId
         ? `/repositories/${id}/docs/versions/${selectedVersionId}/pdf`
@@ -359,7 +436,7 @@ export default function RepositoryDetailPage() {
 
       const response = await api.get(endpoint, {
         responseType: 'blob',
-        timeout: 120_000, // 2-minute timeout for PDF generation
+        timeout: 120_000,
       })
 
       const blob = new Blob([response.data], { type: 'application/pdf' })
@@ -373,7 +450,7 @@ export default function RepositoryDetailPage() {
       link.remove()
       window.URL.revokeObjectURL(url)
 
-      toast.success('PDF report exported and downloaded successfully!', { id: toastId })
+      toast.success('PDF documentation manual downloaded!', { id: toastId })
     } catch (err: any) {
       let errMsg = 'Failed to export PDF documentation report'
       if (err?.response?.data instanceof Blob) {
@@ -382,9 +459,7 @@ export default function RepositoryDetailPage() {
           const json = JSON.parse(blobText)
           if (json.error) errMsg = json.error
           else if (json.message) errMsg = json.message
-        } catch {
-          // ignore parsing error
-        }
+        } catch {}
       } else {
         errMsg = getErrorMessage(err, errMsg)
       }
@@ -394,46 +469,20 @@ export default function RepositoryDetailPage() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-24">
-        <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
-      </div>
-    )
-  }
-
-  if (!repo) {
-    return (
-      <div className="max-w-xl mx-auto px-4 py-24 text-center">
-        <div className="glass-card p-8">
-          <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-red-500/10 text-red-400 flex items-center justify-center text-xl">
-            ⚠️
-          </div>
-          <h2 className="text-xl font-bold text-slate-100 mb-2">Repository Not Found</h2>
-          <p className="text-slate-400 text-sm mb-6">
-            The requested repository could not be found or you do not have permission to view it.
-          </p>
-          <Link to="/repositories" className="btn-primary">
-            ← Back to Repositories
-          </Link>
-        </div>
-      </div>
-    )
-  }
-
   // Directory Filtering Logic
   const isSearching = treeSearch.trim().length > 0
-
-  const currentDirectoryItems = isSearching
-    ? tree.filter((item) => item.path.toLowerCase().includes(treeSearch.toLowerCase()))
-    : tree.filter((item) => {
-        if (!currentDir) {
-          return !item.path.includes('/')
-        }
-        if (!item.path.startsWith(`${currentDir}/`)) return false
-        const relativePath = item.path.slice(currentDir.length + 1)
-        return !relativePath.includes('/')
-      })
+  const currentDirectoryItems = useMemo(() => {
+    return isSearching
+      ? tree.filter((item) => item.path.toLowerCase().includes(treeSearch.toLowerCase()))
+      : tree.filter((item) => {
+          if (!currentDir) {
+            return !item.path.includes('/')
+          }
+          if (!item.path.startsWith(`${currentDir}/`)) return false
+          const relativePath = item.path.slice(currentDir.length + 1)
+          return !relativePath.includes('/')
+        })
+  }, [tree, isSearching, treeSearch, currentDir])
 
   const dirParts = currentDir ? currentDir.split('/') : []
 
@@ -444,395 +493,230 @@ export default function RepositoryDetailPage() {
     setCurrentDir(parts.join('/'))
   }
 
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-28 gap-3">
+        <svg className="animate-spin" width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="10" stroke="var(--border-hover)" strokeWidth="2.5" />
+          <path d="M12 2a10 10 0 0 1 10 10" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+        <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>Loading repository workspace…</p>
+      </div>
+    )
+  }
+
+  if (!repo) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-24 text-center">
+        <div className="rounded-[10px] p-8" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
+          <div className="w-10 h-10 mx-auto mb-4 rounded-[8px] flex items-center justify-center" style={{ background: 'rgba(239,68,68,0.08)', color: 'var(--status-error)' }}>
+            <AlertTriangle size={18} />
+          </div>
+          <h2 className="text-lg font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>Repository Not Found</h2>
+          <p className="text-sm mb-6" style={{ color: 'var(--text-secondary)' }}>
+            The requested repository is not connected or your account lacks read authorization.
+          </p>
+          <Link to="/repositories" className="btn btn-primary btn-sm">
+            <ArrowLeft size={14} />
+            Back to Repositories
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 animate-slide-up">
-      {/* Breadcrumb Header */}
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-slate-500 mb-8">
-        <Link to="/repositories" className="hover:text-slate-300 transition-colors">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-fade-in space-y-6" style={{ color: 'var(--text-primary)' }}>
+      {/* ── Breadcrumb ── */}
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs">
+        <Link
+          to="/repositories"
+          className="transition-colors"
+          style={{ color: 'var(--text-muted)' }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--text-primary)')}
+          onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-muted)')}
+        >
           Repositories
         </Link>
-        <span>/</span>
-        <span className="text-slate-300">{repo.full_name}</span>
+        <ChevronRight size={12} style={{ color: 'var(--text-disabled)' }} />
+        <span style={{ color: 'var(--text-secondary)' }}>{repo.owner}</span>
+        <ChevronRight size={12} style={{ color: 'var(--text-disabled)' }} />
+        <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{repo.name}</span>
       </nav>
 
-      {/* Main Header */}
-      <div className="flex items-start justify-between gap-4 mb-8">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <h1 className="text-3xl font-extrabold text-slate-100">{repo.full_name}</h1>
-            <span
-              className={`text-xs font-medium px-2.5 py-0.5 rounded-full border ${
-                repo.is_private
-                  ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-              }`}
-            >
-              {repo.is_private ? 'Private' : 'Public'}
-            </span>
-          </div>
-          {repo.description && (
-            <p className="text-slate-400 max-w-xl text-sm leading-relaxed">{repo.description}</p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            disabled={isRunningAny}
-            onClick={() => { void handleTriggerPipeline() }}
-            className="btn-primary !py-2 !px-4 !text-sm flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <span className={activeTriggerSha === 'header' ? 'animate-spin inline-block' : ''}>⚡</span>
-            {activeTriggerSha === 'header' ? 'Running Pipeline…' : 'Run Pipeline & Build Docs'}
-          </button>
-
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={() => { void handleRefresh() }}
-            className="btn-secondary !py-2 !px-4 !text-sm flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <span className={refreshing ? 'animate-spin inline-block' : ''}>↻</span>
-            {refreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
-
-          {repo.html_url && (
-            <a
-              href={repo.html_url}
-              id="repo-github-link"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-secondary !py-2 !px-4 !text-sm"
-            >
-              View on GitHub ↗
-            </a>
-          )}
-          <button
-            id="repo-disconnect"
-            type="button"
-            disabled={deleting}
-            onClick={() => { void handleDelete() }}
-            className="px-4 py-2 rounded-xl text-sm font-semibold
-                       border border-red-500/20 text-red-400
-                       hover:bg-red-500/10 hover:border-red-500/40
-                       disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-all duration-200"
-          >
-            {deleting ? 'Disconnecting…' : 'Disconnect'}
-          </button>
-        </div>
-      </div>
-
-      {/* Metadata Overview Grid */}
-      <div className="glass-card p-6 grid grid-cols-2 md:grid-cols-4 gap-6 mb-8">
-        <div>
-          <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Owner</p>
-          <p className="text-sm font-medium text-slate-200">{repo.owner}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Default Branch</p>
-          <p className="text-sm font-medium text-slate-200 font-mono">{repo.default_branch}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Primary Language</p>
-          <p className="text-sm font-medium text-slate-200">{repo.language ?? '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Connected On</p>
-          <p className="text-sm font-medium text-slate-200">
-            {new Date(repo.created_at).toLocaleDateString()}
-          </p>
-        </div>
-      </div>
-
-      {/* Language Breakdown Bar */}
-      {languages.length > 0 && (
-        <div className="glass-card p-6 mb-8">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-slate-300">Languages Breakdown</h2>
-            <span className="text-xs text-slate-500">{(totalLangBytes / 1024).toFixed(0)} KB total</span>
-          </div>
-
-          <div className="w-full h-3 rounded-full overflow-hidden flex bg-slate-800 mb-4">
-            {languages.map((lang) => (
-              <div
-                key={lang.name}
-                style={{ width: `${lang.percentage}%`, backgroundColor: getLangColor(lang.name) }}
-                title={`${lang.name}: ${lang.percentage}%`}
-                className="h-full transition-all duration-300"
-              />
-            ))}
-          </div>
-
-          <div className="flex flex-wrap gap-4 text-xs">
-            {languages.map((lang) => (
-              <div key={lang.name} className="flex items-center gap-1.5">
-                <span
-                  className="w-2.5 h-2.5 rounded-full inline-block"
-                  style={{ backgroundColor: getLangColor(lang.name) }}
-                />
-                <span className="font-medium text-slate-200">{lang.name}</span>
-                <span className="text-slate-500">{lang.percentage}%</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-white/10 mb-6">
-        <button
-          type="button"
-          onClick={() => handleTabChange('tree')}
-          className={`px-5 py-3 text-sm font-semibold border-b-2 transition-colors duration-150 flex items-center gap-2 ${
-            activeTab === 'tree'
-              ? 'border-brand-500 text-brand-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span>📁</span> Files & Folders ({tree.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => handleTabChange('commits')}
-          className={`px-5 py-3 text-sm font-semibold border-b-2 transition-colors duration-150 flex items-center gap-2 ${
-            activeTab === 'commits'
-              ? 'border-brand-500 text-brand-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span>📜</span> Recent Commits ({commits.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => handleTabChange('languages')}
-          className={`px-5 py-3 text-sm font-semibold border-b-2 transition-colors duration-150 flex items-center gap-2 ${
-            activeTab === 'languages'
-              ? 'border-brand-500 text-brand-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span>📊</span> Detailed Languages ({languages.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => handleTabChange('docs')}
-          className={`px-5 py-3 text-sm font-semibold border-b-2 transition-colors duration-150 flex items-center gap-2 ${
-            activeTab === 'docs'
-              ? 'border-brand-500 text-brand-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span>🧠</span> Generated Docs ({docArtifacts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => handleTabChange('pipeline')}
-          className={`px-5 py-3 text-sm font-semibold border-b-2 transition-colors duration-150 flex items-center gap-2 ${
-            activeTab === 'pipeline'
-              ? 'border-brand-500 text-brand-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span>⚙️</span> Pipeline
-          {pipelineRuns.filter((r) => r.status === 'queued' || r.status === 'running').length > 0 && (
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-          )}
-          ({pipelineRuns.length})
-        </button>
-      </div>
-
-      {/* Tab Contents */}
-      {loadingTab ? (
-        <div className="flex justify-center py-16">
-          <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
-        </div>
-      ) : activeTab === 'tree' ? (
-        /* 📁 Interactive Directory Explorer */
-        <div className="glass-card p-6">
-          <div className="mb-4">
-            <input
-              type="text"
-              placeholder="Filter files by path (e.g. src/App.tsx)…"
-              value={treeSearch}
-              onChange={(e) => setTreeSearch(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-900/60 border border-white/10
-                         text-sm text-slate-200 placeholder-slate-500
-                         focus:outline-none focus:ring-2 focus:ring-brand-400"
-            />
-          </div>
-
-          {!isSearching && (
-            <div className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-900/40 px-4 py-2.5 rounded-xl mb-4 border border-white/5 font-mono">
-              <button
-                type="button"
-                onClick={() => setCurrentDir('')}
-                className="hover:text-brand-300 transition-colors font-bold text-slate-300"
+      {/* ── Workspace Header ── */}
+      <div
+        className="rounded-[10px] p-5"
+        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <h1 className="text-lg font-semibold tracking-tight" style={{ letterSpacing: '-0.02em' }}>
+                {repo.full_name}
+              </h1>
+              <span
+                className="text-[10px] font-medium px-2 py-0.5 rounded-[4px] uppercase"
+                style={{
+                  background: repo.is_private ? 'rgba(245,158,11,0.08)' : 'rgba(34,197,94,0.08)',
+                  color: repo.is_private ? '#F59E0B' : 'var(--status-success)',
+                  border: repo.is_private ? '1px solid rgba(245,158,11,0.2)' : '1px solid rgba(34,197,94,0.2)',
+                }}
               >
-                root
-              </button>
-              {dirParts.map((part, index) => {
-                const fullPrefix = dirParts.slice(0, index + 1).join('/')
-                return (
-                  <span key={fullPrefix} className="flex items-center gap-1.5">
-                    <span className="text-slate-600">/</span>
-                    <button
-                      type="button"
-                      onClick={() => setCurrentDir(fullPrefix)}
-                      className={`hover:text-brand-300 transition-colors ${
-                        index === dirParts.length - 1 ? 'font-bold text-brand-400' : 'text-slate-300'
-                      }`}
-                    >
-                      {part}
-                    </button>
-                  </span>
-                )
-              })}
+                {repo.is_private ? 'Private' : 'Public'}
+              </span>
+              <span
+                className="text-[11px] font-mono px-2 py-0.5 rounded-[4px]"
+                style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+              >
+                {repo.default_branch}
+              </span>
             </div>
-          )}
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {repo.description || 'Continuous documentation pipeline active for this repository.'}
+            </p>
+          </div>
 
-          {currentDirectoryItems.length === 0 ? (
-            <div className="py-12 text-center text-slate-500 text-sm">
-              {tree.length === 0 ? 'No files found in repository.' : 'Directory is empty.'}
-            </div>
-          ) : (
-            <div className="divide-y divide-white/5 font-mono text-xs max-h-[550px] overflow-y-auto scrollbar-hide">
-              {!isSearching && currentDir && (
-                <button
-                  type="button"
-                  onClick={navigateUp}
-                  className="w-full py-2.5 px-3 hover:bg-white/5 rounded-lg flex items-center gap-2.5 text-slate-400 hover:text-brand-300 transition-colors text-left font-bold"
-                >
-                  <span className="text-base">📁</span>
-                  <span>.. (Parent Directory)</span>
-                </button>
-              )}
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isRunningAny}
+              onClick={() => { void handleTriggerPipeline() }}
+              className="btn btn-primary btn-sm"
+            >
+              {activeTriggerSha === 'header'
+                ? <RefreshCw size={13} className="animate-spin" />
+                : <Zap size={13} />}
+              {activeTriggerSha === 'header' ? 'Running…' : 'Run Pipeline'}
+            </button>
 
-              {currentDirectoryItems.map((item) => {
-                const displayName = isSearching
-                  ? item.path
-                  : currentDir
-                  ? item.path.slice(currentDir.length + 1)
-                  : item.path
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => { void handleRefresh() }}
+              className="btn btn-secondary btn-sm"
+            >
+              <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
+              {refreshing ? 'Syncing…' : 'Sync GitHub'}
+            </button>
 
-                return (
-                  <div
-                    key={item.path}
-                    onClick={() => {
-                      if (item.type === 'tree') {
-                        setCurrentDir(item.path)
-                      } else {
-                        setSelectedFilePath(item.path)
-                      }
-                    }}
-                    className="py-2.5 px-3 hover:bg-white/5 rounded-lg flex items-center justify-between group transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <span className="text-base">
-                        {item.type === 'tree' ? '📁' : '📄'}
-                      </span>
-                      <span
-                        className={`truncate ${
-                          item.type === 'tree'
-                            ? 'font-bold text-brand-300 group-hover:text-brand-200'
-                            : 'text-slate-300 group-hover:text-white'
-                        }`}
-                      >
-                        {displayName}
-                      </span>
-                    </div>
+            {repo.html_url && (
+              <a
+                href={repo.html_url}
+                id="repo-github-link"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                <ExternalLink size={13} />
+                GitHub
+              </a>
+            )}
 
-                    <div className="flex items-center gap-4 shrink-0 text-slate-500 text-[11px]">
-                      {item.type === 'blob' && item.size !== undefined && (
-                        <span>{formatBytes(item.size)}</span>
-                      )}
-                      <span className="font-mono text-slate-600">{item.sha.slice(0, 7)}</span>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+            <button
+              id="repo-disconnect"
+              type="button"
+              disabled={deleting}
+              onClick={() => { void handleDelete() }}
+              className="btn btn-danger btn-sm"
+            >
+              <Trash2 size={13} />
+              {deleting ? 'Disconnecting…' : 'Disconnect'}
+            </button>
+          </div>
         </div>
-      ) : activeTab === 'commits' ? (
-        /* 📜 Commit History View */
-        <div className="glass-card p-6">
-          {commits.length === 0 ? (
-            <div className="py-12 text-center text-slate-500 text-sm">
-              No commit history available.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {commits.map((c) => (
-                <div
-                  key={c.sha}
-                  className="p-4 rounded-xl border border-white/8 hover:bg-white/5 transition-colors flex items-start justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    {c.author?.avatar_url ? (
-                      <img
-                        src={c.author.avatar_url}
-                        alt={c.commit.author.name}
-                        className="w-8 h-8 rounded-full shrink-0 ring-1 ring-brand-500/30"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
-                        {c.commit.author.name[0]}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-200 line-clamp-1">
-                        {c.commit.message}
-                      </p>
-                      <p className="text-xs text-slate-400 mt-1">
-                        <span className="font-medium text-slate-300">{c.commit.author.name}</span>
-                        {' committed '}
-                        <span>
-                          {new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(
-                            Math.round((new Date(c.commit.author.date).getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
-                            'day',
-                          )}
-                        </span>
-                      </p>
-                    </div>
-                  </div>
+      </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isRunningAny}
-                      onClick={() => { void handleTriggerPipeline(c.sha) }}
-                      className="px-2.5 py-1 rounded-md bg-brand-500/10 hover:bg-brand-500/20
-                                 font-sans text-xs text-brand-300 border border-brand-500/30
-                                 transition-colors flex items-center gap-1 disabled:opacity-50 font-medium"
-                      title="Run pipeline and generate docs for this committed push"
-                    >
-                      <span className={activeTriggerSha === c.sha ? 'animate-spin inline-block' : ''}>⚡</span>
-                      {activeTriggerSha === c.sha ? 'Building…' : 'Build Docs'}
-                    </button>
-                    <a
-                      href={c.html_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10
-                                 font-mono text-xs text-brand-400 border border-brand-500/20
-                                 transition-colors"
-                    >
-                      {c.sha.slice(0, 7)} ↗
-                    </a>
-                  </div>
-                </div>
-              ))}
+      {/* ── Metadata Grid ── */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {([
+          { label: 'Owner', val: repo.owner, icon: <User size={12} /> },
+          { label: 'Default Branch', val: repo.default_branch, icon: <GitBranch size={12} /> },
+          { label: 'Primary Language', val: repo.language ?? 'Multi-language', icon: <Code2 size={12} /> },
+          { label: 'Connected Since', val: new Date(repo.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }), icon: <Calendar size={12} /> },
+        ] as const).map((item) => (
+          <div
+            key={item.label}
+            className="p-4 rounded-[8px]"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+          >
+            <div className="flex items-center gap-1.5 mb-2" style={{ color: 'var(--text-muted)' }}>
+              {item.icon}
+              <span className="text-[10px] uppercase tracking-wider font-semibold">{item.label}</span>
             </div>
-          )}
+            <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{item.val}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Tabbed Workspace Navigation ── */}
+      <div
+        className="flex overflow-x-auto gap-0"
+        style={{ borderBottom: '1px solid var(--border)' }}
+      >
+        {([
+          { id: 'docs',      label: 'Generated Docs',     icon: <Cpu size={13} />,       count: docArtifacts.length },
+          { id: 'tree',      label: 'File Explorer',       icon: <Folder size={13} />,    count: tree.length },
+          { id: 'commits',   label: 'Commit History',      icon: <GitCommit size={13} />, count: commits.length },
+          { id: 'pipeline',  label: 'Pipeline Runs',       icon: <Zap size={13} />,       count: pipelineRuns.length },
+          { id: 'languages', label: 'Language Breakdown',  icon: <BarChart2 size={13} />, count: languages.length },
+        ] as const).map((tab) => {
+          const isActive = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id)}
+              className="flex items-center gap-2 px-4 py-2.5 text-xs font-medium whitespace-nowrap transition-all duration-150"
+              style={{
+                color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                borderBottom: isActive ? '2px solid var(--accent)' : '2px solid transparent',
+                background: 'transparent',
+                marginBottom: '-1px',
+              }}
+              onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.color = 'var(--text-secondary)' }}
+              onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.color = 'var(--text-muted)' }}
+            >
+              <span style={{ color: isActive ? 'var(--accent)' : 'inherit' }}>{tab.icon}</span>
+              {tab.label}
+              {tab.count > 0 && (
+                <span
+                  className="text-[10px] font-medium px-1.5 py-0.5 rounded-full"
+                  style={{
+                    background: isActive ? 'var(--accent-muted)' : 'var(--bg-elevated)',
+                    color: isActive ? 'var(--accent)' : 'var(--text-disabled)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* ── Tab Contents ────────────────────────────────────────────── */}
+      {loadingTab ? (
+        <div className="flex flex-col items-center justify-center py-20 gap-3">
+          <svg className="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="10" stroke="var(--border-hover)" strokeWidth="2.5" />
+            <path d="M12 2a10 10 0 0 1 10 10" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+          <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>Loading…</p>
         </div>
       ) : activeTab === 'docs' ? (
-        /* 🧠 Generated Documentation View */
-        <div className="space-y-6">
+        /* Docs tab */
+        <div className="space-y-5">
+          {/* Version Toolbar */}
           {docVersions.length > 0 && (
-            <div className="flex items-center justify-between glass-card p-4">
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[8px]"
+              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+            >
               <div className="flex items-center gap-3">
-                <span className="text-xs text-slate-400 font-medium">Documentation Version:</span>
+                <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>Version:</span>
                 <select
                   value={selectedVersionId ?? ''}
                   onChange={(e) => {
@@ -853,139 +737,160 @@ export default function RepositoryDetailPage() {
                         .finally(() => setLoadingDocs(false))
                     }
                   }}
-                  className="bg-slate-800 text-slate-200 text-xs rounded-lg px-3 py-1.5 border border-white/10 focus:outline-none focus:border-brand-500 font-mono"
+                  className="select text-xs"
                 >
                   {docVersions.map((v) => (
                     <option key={v.id} value={v.id}>
-                      Version {v.version_number} (sha: {v.commit_sha.slice(0, 7)}) — {new Date(v.created_at || v.published_at).toLocaleDateString()}
+                      v{v.version_number}.0 · {v.commit_sha.slice(0, 7)} · {new Date(v.created_at || v.published_at).toLocaleDateString()}
                     </option>
                   ))}
                 </select>
               </div>
+
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={exportingPdf}
                   onClick={() => { void handleExportPdf() }}
-                  className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5 disabled:opacity-50"
-                  title="Export complete documentation snapshot as professional PDF"
+                  className="btn btn-primary btn-sm"
                 >
-                  <span className={exportingPdf ? 'animate-spin inline-block' : ''}>📄</span>
-                  {exportingPdf ? 'Exporting PDF…' : 'Export PDF'}
+                  {exportingPdf ? <RefreshCw size={13} className="animate-spin" /> : <Download size={13} />}
+                  {exportingPdf ? 'Generating…' : 'Export PDF'}
                 </button>
                 <button
                   type="button"
                   onClick={() => loadTabData('docs', true)}
-                  className="btn-secondary text-xs py-1.5 px-3"
+                  className="btn btn-secondary btn-sm"
                 >
-                  🔄 Refresh
+                  <RefreshCw size={13} />
                 </button>
               </div>
             </div>
           )}
 
           {loadingDocs ? (
-            <div className="flex justify-center py-20">
-              <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+            <div className="flex flex-col items-center justify-center py-20 gap-3">
+              <svg className="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="10" stroke="var(--border-hover)" strokeWidth="2.5" />
+                <path d="M12 2a10 10 0 0 1 10 10" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+              <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>Compiling documentation schemas…</p>
             </div>
           ) : docArtifacts.length === 0 ? (
-            <div className="glass-card p-12 text-center">
-              <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-brand-500/10 text-brand-400 flex items-center justify-center text-xl">
-                🧠
+            <div
+              className="empty-state py-16 rounded-[8px]"
+              style={{ border: '1px dashed var(--border)' }}
+            >
+              <div
+                className="w-10 h-10 mx-auto mb-3 rounded-[8px] flex items-center justify-center"
+                style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}
+              >
+                <Cpu size={18} />
               </div>
-              <h3 className="text-base font-semibold text-slate-200 mb-1">No Generated Documentation Yet</h3>
-              <p className="text-xs text-slate-400 max-w-md mx-auto mb-6">
-                Push code to this repository to automatically trigger Phase 3 change detection & Phase 4 documentation generation.
+              <p className="text-sm font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>No Generated Documentation Yet</p>
+              <p className="text-xs mb-4 max-w-sm mx-auto" style={{ color: 'var(--text-muted)' }}>
+                Run the pipeline to trigger automated AST change analysis and multi-engine schema generation.
               </p>
-              <div className="flex items-center justify-center gap-3">
+              <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
                   disabled={isRunningAny}
                   onClick={() => { void handleTriggerPipeline() }}
-                  className="btn-primary text-xs inline-flex items-center gap-1.5"
+                  className="btn btn-primary btn-sm"
                 >
-                  <span className={activeTriggerSha === 'header' ? 'animate-spin inline-block' : ''}>⚡</span>
-                  {activeTriggerSha === 'header' ? 'Running Pipeline…' : 'Run Pipeline & Generate Docs'}
+                  <Zap size={13} />
+                  Run Pipeline
                 </button>
                 <button
                   type="button"
                   onClick={() => loadTabData('docs', true)}
-                  className="btn-secondary text-xs inline-flex items-center gap-1.5"
+                  className="btn btn-secondary btn-sm"
                 >
-                  🔄 Refresh Docs
+                  <RefreshCw size={13} />
+                  Refresh
                 </button>
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
               {/* Artifacts Sidebar */}
-              <div className="lg:col-span-1 space-y-2">
-                <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 px-1 flex items-center justify-between">
-                  <span>Generated Artifacts</span>
-                  <span className="px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-300 font-mono text-[10px]">
-                    {docArtifacts.length}
-                  </span>
-                </h3>
+              <div className="lg:col-span-1 space-y-3">
+                <div
+                  className="rounded-[8px] overflow-hidden"
+                  style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+                >
+                  <div
+                    className="flex items-center justify-between px-3 py-2.5"
+                    style={{ borderBottom: '1px solid var(--border)' }}
+                  >
+                    <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>Doc Artifacts</h3>
+                    <span
+                      className="text-[10px] font-medium px-1.5 py-0.5 rounded-full"
+                      style={{ background: 'var(--accent-muted)', color: 'var(--accent)', border: '1px solid var(--border)' }}
+                    >
+                      {docArtifacts.length}
+                    </span>
+                  </div>
 
-                {/* Instant Search Bar */}
-                <div className="mb-3">
-                  <input
-                    type="text"
-                    placeholder="🔍 Filter artifacts..."
-                    value={docsSearchQuery}
-                    onChange={(e) => setDocsSearchQuery(e.target.value)}
-                    className="w-full bg-slate-900 text-slate-200 text-xs rounded-xl px-3 py-2 border border-slate-700/60 focus:outline-none focus:border-brand-500 font-mono"
-                  />
+                  {/* Search */}
+                  <div className="px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
+                    <div className="relative">
+                      <Search size={11} className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-disabled)' }} />
+                      <input
+                        type="text"
+                        placeholder="Filter artifacts…"
+                        value={docsSearchQuery}
+                        onChange={(e) => setDocsSearchQuery(e.target.value)}
+                        className="input w-full pl-7 text-xs py-1.5"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="max-h-[520px] overflow-y-auto divide-y" style={{ '--tw-divide-color': 'var(--border-muted)' } as React.CSSProperties}>
+                    {docArtifacts
+                      .filter((art) => {
+                        if (!docsSearchQuery.trim()) return true
+                        const q = docsSearchQuery.toLowerCase()
+                        return (
+                          art.title.toLowerCase().includes(q) ||
+                          art.file_path.toLowerCase().includes(q) ||
+                          art.doc_type.toLowerCase().includes(q)
+                        )
+                      })
+                      .map((art) => {
+                        const isSelected = selectedArtifactId === art.id
+                        return (
+                          <button
+                            key={art.id}
+                            type="button"
+                            onClick={() => setSelectedArtifactId(art.id)}
+                            className="w-full text-left px-3 py-2.5 transition-all duration-100"
+                            style={{
+                              background: isSelected ? 'var(--accent-muted)' : 'transparent',
+                              borderLeft: isSelected ? '2px solid var(--accent)' : '2px solid transparent',
+                            }}
+                            onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = 'var(--bg-hover)' }}
+                            onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent' }}
+                          >
+                            <div className="flex items-center gap-2 mb-0.5">
+                              <span
+                                className="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded-[3px]"
+                                style={{ background: 'var(--bg-elevated)', color: 'var(--accent)', border: '1px solid var(--border)' }}
+                              >
+                                {art.doc_type}
+                              </span>
+                            </div>
+                            <p className="text-xs font-medium truncate" style={{ color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                              {art.title || art.file_path}
+                            </p>
+                            <p className="text-[10px] font-mono truncate mt-0.5" style={{ color: 'var(--text-disabled)' }}>
+                              {art.file_path}
+                            </p>
+                          </button>
+                        )
+                      })}
+                  </div>
                 </div>
-
-                {docArtifacts
-                  .filter((art) => {
-                    if (!docsSearchQuery.trim()) return true
-                    const q = docsSearchQuery.toLowerCase()
-                    return (
-                      art.title.toLowerCase().includes(q) ||
-                      art.file_path.toLowerCase().includes(q) ||
-                      art.doc_type.toLowerCase().includes(q)
-                    )
-                  })
-                  .map((art) => {
-                    const badgeColor =
-                      art.file_path === 'docs/quality.md'
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
-                        : art.doc_type === 'readme'
-                        ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
-                        : art.doc_type === 'architecture'
-                        ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
-                        : art.doc_type === 'api'
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                        : art.doc_type === 'database'
-                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                        : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-
-                    return (
-                      <button
-                        key={art.id}
-                        type="button"
-                        onClick={() => setSelectedArtifactId(art.id)}
-                        className={`w-full text-left p-3 rounded-xl border text-xs transition-all ${
-                          selectedArtifactId === art.id
-                            ? 'bg-brand-500/10 border-brand-500/50 text-slate-100 font-medium shadow-sm ring-1 ring-brand-500/30'
-                            : 'glass-card border-white/5 text-slate-400 hover:text-slate-200 hover:border-white/10'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className={`font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded border ${badgeColor}`}>
-                            {art.doc_type}
-                          </span>
-                          {art.model_used && (
-                            <span className="text-[10px] text-slate-500 truncate max-w-[100px]">{art.model_used}</span>
-                          )}
-                        </div>
-                        <p className="font-medium truncate text-slate-200">{art.title || art.file_path}</p>
-                        <p className="text-[10px] text-slate-500 truncate mt-0.5 font-mono">{art.file_path}</p>
-                      </button>
-                    )
-                  })}
               </div>
 
               {/* Artifact Viewer */}
@@ -993,93 +898,228 @@ export default function RepositoryDetailPage() {
                 {(() => {
                   const selectedDoc = docArtifacts.find((d) => d.id === selectedArtifactId) ?? docArtifacts[0]
                   if (!selectedDoc) return null
-
-                  const badgeColor =
-                    selectedDoc.doc_type === 'readme'
-                      ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
-                      : selectedDoc.doc_type === 'architecture'
-                      ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
-                      : selectedDoc.doc_type === 'api'
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                      : selectedDoc.doc_type === 'database'
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                      : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-
                   return (
-                    <div className="glass-card p-6 border border-white/10">
-                      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-white/10">
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded border uppercase font-mono ${badgeColor}`}>
-                              {selectedDoc.doc_type}
-                            </span>
-                            <span className="text-xs text-slate-400 font-mono">{selectedDoc.file_path}</span>
-                          </div>
-                          <h2 className="text-lg font-bold text-slate-100">{selectedDoc.title}</h2>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={exportingPdf}
-                            onClick={() => { void handleExportPdf() }}
-                            className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            <span className={exportingPdf ? 'animate-spin inline-block' : ''}>📄</span>
-                            {exportingPdf ? 'Exporting PDF…' : 'Export PDF'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(selectedDoc.content)
-                              toast.success('Document copied to clipboard!')
-                            }}
-                            className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-                          >
-                            <span>📋</span> Copy Content
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="bg-slate-950 p-5 rounded-lg border border-slate-800 font-mono text-xs text-slate-200 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-[650px] overflow-y-auto">
-                        {selectedDoc.content}
-                      </div>
-                    </div>
+                    <DocArtifactViewer
+                      doc={selectedDoc}
+                      exportingPdf={exportingPdf}
+                      onExportPdf={() => { void handleExportPdf() }}
+                      onCopy={() => {
+                        void navigator.clipboard.writeText(selectedDoc.content).then(() =>
+                          toast.success('Copied')
+                        )
+                      }}
+                    />
                   )
                 })()}
               </div>
             </div>
           )}
         </div>
-      ) : activeTab === 'languages' ? (
-        /* 📊 Languages Table View */
-        <div className="glass-card p-6">
-          <div className="divide-y divide-white/5">
-            {languages.map((lang) => (
-              <div key={lang.name} className="py-3 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="w-3 h-3 rounded-full"
-                    style={{ backgroundColor: getLangColor(lang.name) }}
-                  />
-                  <span className="font-medium text-sm text-slate-200">{lang.name}</span>
-                </div>
-                <div className="flex items-center gap-6 text-sm">
-                  <span className="text-slate-400">{formatBytes(lang.bytes)}</span>
-                  <span className="font-bold text-brand-300 w-16 text-right">
-                    {lang.percentage}%
-                  </span>
-                </div>
+      ) : activeTab === 'tree' ? (
+        /* File Explorer */
+        <div
+          className="rounded-[8px] overflow-hidden"
+          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+        >
+          {/* Toolbar */}
+          <div
+            className="px-4 py-3 space-y-2"
+            style={{ borderBottom: '1px solid var(--border)' }}
+          >
+            <div className="relative">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                placeholder="Search files (e.g. src/App.tsx)…"
+                value={treeSearch}
+                onChange={(e) => setTreeSearch(e.target.value)}
+                className="input pl-9 text-sm w-full"
+              />
+            </div>
+
+            {/* Breadcrumb */}
+            {!isSearching && (
+              <div className="flex items-center gap-1 text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+                <button
+                  type="button"
+                  onClick={() => setCurrentDir('')}
+                  className="font-semibold transition-colors"
+                  style={{ color: 'var(--text-secondary)' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--accent)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-secondary)')}
+                >
+                  root
+                </button>
+                {dirParts.map((part, index) => {
+                  const fullPrefix = dirParts.slice(0, index + 1).join('/')
+                  return (
+                    <span key={fullPrefix} className="flex items-center gap-1">
+                      <ChevronRight size={10} style={{ color: 'var(--text-disabled)' }} />
+                      <button
+                        type="button"
+                        onClick={() => setCurrentDir(fullPrefix)}
+                        className="transition-colors"
+                        style={{ color: index === dirParts.length - 1 ? 'var(--accent)' : 'var(--text-secondary)', fontWeight: index === dirParts.length - 1 ? 600 : 400 }}
+                        onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--accent)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.color = index === dirParts.length - 1 ? 'var(--accent)' : 'var(--text-secondary)')}
+                      >
+                        {part}
+                      </button>
+                    </span>
+                  )
+                })}
               </div>
-            ))}
+            )}
           </div>
+
+          {currentDirectoryItems.length === 0 ? (
+            <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              {tree.length === 0 ? 'No files found.' : 'Directory is empty.'}
+            </div>
+          ) : (
+            <div className="divide-y max-h-[520px] overflow-y-auto" style={{ '--tw-divide-color': 'var(--border-muted)' } as React.CSSProperties}>
+              {!isSearching && currentDir && (
+                <button
+                  type="button"
+                  onClick={navigateUp}
+                  className="w-full py-2 px-4 flex items-center gap-2.5 text-xs transition-colors text-left"
+                  style={{ color: 'var(--text-muted)' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <Folder size={13} style={{ color: 'var(--text-disabled)' }} />
+                  <span className="font-mono">.. (Parent Directory)</span>
+                </button>
+              )}
+
+              {currentDirectoryItems.map((item) => {
+                const displayName = isSearching
+                  ? item.path
+                  : currentDir
+                  ? item.path.slice(currentDir.length + 1)
+                  : item.path
+
+                return (
+                  <div
+                    key={item.path}
+                    onClick={() => {
+                      if (item.type === 'tree') setCurrentDir(item.path)
+                      else setSelectedFilePath(item.path)
+                    }}
+                    className="py-2 px-4 flex items-center justify-between cursor-pointer transition-colors"
+                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <div className="flex items-center gap-2.5 truncate">
+                      {item.type === 'tree'
+                        ? <Folder size={13} style={{ color: '#60A5FA', flexShrink: 0 }} />
+                        : <FileCode2 size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />}
+                      <span
+                        className="text-xs font-mono truncate"
+                        style={{ color: item.type === 'tree' ? '#60A5FA' : 'var(--text-secondary)' }}
+                      >
+                        {displayName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-4 shrink-0">
+                      {item.type === 'blob' && item.size !== undefined && (
+                        <span className="text-[11px] font-mono" style={{ color: 'var(--text-disabled)' }}>
+                          {formatBytes(item.size)}
+                        </span>
+                      )}
+                      <span className="text-[11px] font-mono" style={{ color: 'var(--text-disabled)' }}>
+                        {item.sha.slice(0, 7)}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      ) : activeTab === 'commits' ? (
+        /* Commit History */
+        <div
+          className="rounded-[8px] overflow-hidden"
+          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+        >
+          {commits.length === 0 ? (
+            <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>No commit history recorded.</div>
+          ) : (
+            <div className="divide-y" style={{ '--tw-divide-color': 'var(--border-muted)' } as React.CSSProperties}>
+              {commits.map((c) => (
+                <div
+                  key={c.sha}
+                  className="flex items-start justify-between gap-4 px-4 py-3 transition-colors"
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    {c.author?.avatar_url ? (
+                      <img
+                        src={c.author.avatar_url}
+                        alt={c.commit.author.name}
+                        className="w-7 h-7 rounded-full shrink-0"
+                        style={{ border: '1px solid var(--border)' }}
+                      />
+                    ) : (
+                      <div
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-medium shrink-0"
+                        style={{ background: 'var(--bg-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                      >
+                        {c.commit.author.name[0]}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium line-clamp-1" style={{ color: 'var(--text-primary)' }}>
+                        {c.commit.message}
+                      </p>
+                      <p className="text-[11px] mt-0.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>{c.commit.author.name}</span>
+                        {' · '}
+                        {new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(
+                          Math.round((new Date(c.commit.author.date).getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+                          'day',
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isRunningAny}
+                      onClick={() => { void handleTriggerPipeline(c.sha) }}
+                      className="btn btn-primary btn-sm"
+                    >
+                      {activeTriggerSha === c.sha ? <RefreshCw size={12} className="animate-spin" /> : <Zap size={12} />}
+                      {activeTriggerSha === c.sha ? 'Building…' : 'Build Docs'}
+                    </button>
+                    <a
+                      href={c.html_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-sm font-mono text-[11px]"
+                    >
+                      {c.sha.slice(0, 7)}
+                      <ExternalLink size={11} />
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : activeTab === 'pipeline' ? (
-        /* ⚙️ Pipeline Runs Tab */
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
+        /* Pipeline Runs */
+        <div className="space-y-5">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[8px]"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+          >
             <div>
-              <h2 className="text-sm font-semibold text-slate-200">Pipeline Run History</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Auto-triggers on every push. Live-polls active runs every 4 seconds.</p>
+              <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Pipeline Execution History</h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>Live BullMQ worker execution feeds and stage inspection.</p>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1090,114 +1130,188 @@ export default function RepositoryDetailPage() {
                   setBackfillingAll(true)
                   let count = 0
                   for (const c of commits) {
-                    try {
-                      await api.post(`/repositories/${id}/trigger-pipeline`, { commitSha: c.sha })
-                      count++
-                    } catch { /* skip already-queued */ }
+                    try { await api.post(`/repositories/${id}/trigger-pipeline`, { commitSha: c.sha }); count++ } catch {}
                   }
-                  toast.success(`Queued ${count} pipeline run${count !== 1 ? 's' : ''} for existing commits`)
+                  toast.success(`Queued ${count} pipeline run${count !== 1 ? 's' : ''}`)
                   setBackfillingAll(false)
                   loadTabData('pipeline', true)
                 }}
-                className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 disabled:opacity-50"
-                title="Generate docs for all recent commits in history"
+                className="btn btn-secondary btn-sm"
               >
-                <span className={backfillingAll ? 'animate-spin inline-block' : ''}>📂</span>
-                {backfillingAll ? 'Queuing…' : 'Backfill All Commits'}
+                {backfillingAll ? <RefreshCw size={13} className="animate-spin" /> : <GitCommit size={13} />}
+                {backfillingAll ? 'Queuing…' : 'Backfill Commits'}
               </button>
               <button
                 type="button"
                 disabled={isRunningAny}
                 onClick={() => { void handleTriggerPipeline() }}
-                className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5 disabled:opacity-50"
+                className="btn btn-primary btn-sm"
               >
-                <span className={activeTriggerSha === 'header' ? 'animate-spin inline-block' : ''}>⚡</span>
-                {activeTriggerSha === 'header' ? 'Running…' : 'Run Pipeline Now'}
+                {activeTriggerSha === 'header' ? <RefreshCw size={13} className="animate-spin" /> : <Zap size={13} />}
+                {activeTriggerSha === 'header' ? 'Running…' : 'Run Pipeline'}
               </button>
               <button
                 type="button"
                 onClick={() => loadTabData('pipeline', true)}
-                className="btn-secondary text-xs py-1.5 px-3"
+                className="btn btn-secondary btn-sm"
               >
-                ↻ Refresh
+                <RefreshCw size={13} />
               </button>
             </div>
           </div>
 
           {loadingPipeline ? (
-            <div className="flex justify-center py-16">
-              <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+            <div className="flex flex-col items-center justify-center py-20 gap-3">
+              <svg className="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="10" stroke="var(--border-hover)" strokeWidth="2.5" />
+                <path d="M12 2a10 10 0 0 1 10 10" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+              <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>Loading pipeline history…</p>
             </div>
           ) : pipelineRuns.length === 0 ? (
-            <div className="glass-card p-12 text-center">
-              <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-brand-500/10 text-brand-400 flex items-center justify-center text-xl">
-                ⚙️
+            <div className="empty-state py-16 rounded-[8px]" style={{ border: '1px dashed var(--border)' }}>
+              <div className="w-10 h-10 mx-auto mb-3 rounded-[8px] flex items-center justify-center" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
+                <Zap size={18} />
               </div>
-              <h3 className="text-base font-semibold text-slate-200 mb-1">No Pipeline Runs Yet</h3>
-              <p className="text-xs text-slate-400 max-w-md mx-auto mb-6">
-                Pipeline runs are created automatically on every GitHub push. You can also trigger one manually.
-              </p>
-              <button
-                type="button"
-                disabled={isRunningAny}
-                onClick={() => { void handleTriggerPipeline() }}
-                className="btn-primary text-xs inline-flex items-center gap-1.5"
-              >
-                <span>⚡</span> Trigger Pipeline Now
+              <p className="text-sm font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>No Pipeline Runs Yet</p>
+              <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>Runs trigger on every GitHub push or via manual invocation.</p>
+              <button type="button" disabled={isRunningAny} onClick={() => { void handleTriggerPipeline() }} className="btn btn-primary btn-sm">
+                <Zap size={13} /> Trigger Now
               </button>
             </div>
           ) : (
-            <div className="glass-card overflow-hidden">
-              <table className="w-full text-xs text-left" aria-label="Pipeline run history">
-                <thead>
-                  <tr className="border-b border-white/8 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    <th className="px-4 py-3">Commit</th>
-                    <th className="px-4 py-3">Branch</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Stage</th>
-                    <th className="px-4 py-3">Trigger</th>
-                    <th className="px-4 py-3">Duration</th>
-                    <th className="px-4 py-3 text-right">Started</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {pipelineRuns.map((run) => (
-                    <tr key={run.id} className="hover:bg-white/3 transition-colors">
-                      <td className="px-4 py-3 font-mono font-bold text-brand-400">
-                        {run.commit_sha.slice(0, 7)}
-                      </td>
-                      <td className="px-4 py-3 text-slate-300 font-mono">{run.branch}</td>
-                      <td className="px-4 py-3">
-                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border uppercase ${getStageBadge(run.status)}`}>
-                          {run.status === 'running' ? (
-                            <span className="flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                              {run.status}
-                            </span>
-                          ) : run.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-400 capitalize">{run.current_stage}</td>
-                      <td className="px-4 py-3">
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-500 font-mono">
-                          {run.trigger_type}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-500">
-                        {run.duration_ms !== null ? `${(run.duration_ms / 1000).toFixed(1)}s` : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 text-right font-sans">
-                        {new Date(run.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              {/* Runs Table */}
+              <div
+                className="rounded-[8px] overflow-hidden"
+                style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+              >
+                <div className="overflow-x-auto">
+                  <table className="data-table" aria-label="Pipeline run history">
+                    <thead>
+                      <tr>
+                        <th>Commit</th>
+                        <th>Branch</th>
+                        <th>Status</th>
+                        <th>Stage</th>
+                        <th>Trigger</th>
+                        <th>Duration</th>
+                        <th className="text-right">Inspect</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pipelineRuns.map((run) => {
+                        const isInspected = inspectedRun?.id === run.id
+                        return (
+                          <tr
+                            key={run.id}
+                            onClick={() => setInspectedRunId(run.id)}
+                            className="cursor-pointer"
+                            style={{ background: isInspected ? 'var(--bg-hover)' : 'transparent' }}
+                          >
+                            <td>
+                              <span className="font-mono text-xs font-medium" style={{ color: 'var(--accent)' }}>
+                                {run.commit_sha.slice(0, 7)}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="text-xs font-mono px-1.5 py-0.5 rounded-[4px]" style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}>
+                                {run.branch}
+                              </span>
+                            </td>
+                            <td><StatusPill status={run.status} size="xs" /></td>
+                            <td><span className="text-xs capitalize" style={{ color: 'var(--text-secondary)' }}>{run.current_stage}</span></td>
+                            <td>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-[4px]" style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}>
+                                {run.trigger_type}
+                              </span>
+                            </td>
+                            <td><span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>{run.duration_ms !== null ? `${(run.duration_ms / 1000).toFixed(1)}s` : '—'}</span></td>
+                            <td className="text-right">
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm text-xs"
+                                style={{ color: isInspected ? 'var(--accent)' : 'var(--text-muted)' }}
+                              >
+                                {isInspected ? 'Inspecting' : 'Inspect'}
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Inspected Run Visualizer */}
+              {inspectedRun && (
+                <div className="pt-2">
+                  <PipelineFlowGraph
+                    runId={inspectedRun.id}
+                    commitSha={inspectedRun.commit_sha}
+                    branch={inspectedRun.branch}
+                    currentStage={inspectedRun.current_stage}
+                    status={inspectedRun.status}
+                    errorMessage={inspectedRun.error_message}
+                    durationMs={inspectedRun.duration_ms}
+                    createdAt={inspectedRun.created_at}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
-      ) : null}
+      ) : activeTab === 'languages' ? (
+        /* Language Breakdown */
+        <div
+          className="rounded-[8px] overflow-hidden"
+          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+        >
+          <div
+            className="flex items-center justify-between px-5 py-4"
+            style={{ borderBottom: '1px solid var(--border)' }}
+          >
+            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Language Composition</h2>
+            <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>{(totalLangBytes / 1024).toFixed(0)} KB total</span>
+          </div>
 
+          <div className="p-5 space-y-5">
+            {/* Stacked bar */}
+            <div className="w-full h-2 rounded-full overflow-hidden flex" style={{ background: 'var(--bg-elevated)' }}>
+              {languages.map((lang) => (
+                <div
+                  key={lang.name}
+                  style={{ width: `${lang.percentage}%`, backgroundColor: getLangColor(lang.name) }}
+                  title={`${lang.name}: ${lang.percentage}%`}
+                  className="h-full transition-all duration-300"
+                />
+              ))}
+            </div>
+
+            {/* Breakdown List */}
+            <div className="divide-y" style={{ '--tw-divide-color': 'var(--border-muted)' } as React.CSSProperties}>
+              {languages.map((lang) => (
+                <div key={lang.name} className="py-3 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: getLangColor(lang.name) }}
+                    />
+                    <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{lang.name}</span>
+                  </div>
+                  <div className="flex items-center gap-6">
+                    <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>{formatBytes(lang.bytes)}</span>
+                    <span className="text-xs font-semibold font-mono w-12 text-right" style={{ color: 'var(--accent)' }}>
+                      {lang.percentage}%
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Selected File Viewer Modal */}
       {selectedFilePath && (

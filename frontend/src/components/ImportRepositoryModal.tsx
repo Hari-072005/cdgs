@@ -1,16 +1,20 @@
 import { useState, useEffect } from 'react'
+import { Search, X, Plus, Lock, Unlock, Circle } from 'lucide-react'
+import { api, getErrorMessage } from '../lib/api'
 import toast from 'react-hot-toast'
-import { api } from '../lib/api'
 import type { Repository } from './RepositoryCard'
 
 interface GitHubRepo {
   id: number
-  name: string
   full_name: string
+  name: string
   owner: { login: string }
-  private: boolean
   description: string | null
+  private: boolean
+  default_branch: string
   language: string | null
+  html_url: string
+  updated_at: string
 }
 
 interface ImportRepositoryModalProps {
@@ -20,9 +24,13 @@ interface ImportRepositoryModalProps {
   alreadyImportedIds: number[]
 }
 
+const LANG_COLORS: Record<string, string> = {
+  TypeScript: '#3178c6', JavaScript: '#f1e05a', Python: '#3572A5',
+  HTML: '#e34c26', CSS: '#563d7c', Go: '#00ADD8', Rust: '#dea584',
+}
+
 /**
- * ImportRepositoryModal — fetches the user's GitHub repos via the backend
- * and allows importing one at a time.
+ * Import Repository Modal — professional, no emojis.
  */
 export default function ImportRepositoryModal({
   open,
@@ -30,151 +38,204 @@ export default function ImportRepositoryModal({
   onImported,
   alreadyImportedIds,
 }: ImportRepositoryModalProps) {
-  const [repos, setRepos] = useState<GitHubRepo[]>([])
+  const [githubRepos, setGithubRepos] = useState<GitHubRepo[]>([])
   const [loading, setLoading] = useState(false)
-  const [importing, setImporting] = useState<number | null>(null)
   const [search, setSearch] = useState('')
+  const [importing, setImporting] = useState<number | null>(null)
 
   useEffect(() => {
     if (!open) return
     setLoading(true)
-    setSearch('')
-
-    // We expose the user's GitHub repos through the backend
-    // by having the backend call github/service.ts for us.
-    // For now, this hits a not-yet-implemented route; it will work in Phase 3.
-    // The modal gracefully handles the empty/error state.
     api
       .get<{ success: boolean; data: { repos: GitHubRepo[] } }>('/github/repos')
-      .then((res) => setRepos(res.data.data.repos))
-      .catch(() => {
-        // Fallback: empty list until GitHub repos endpoint is wired
-        setRepos([])
-      })
+      .then((res) => setGithubRepos(res.data.data.repos ?? []))
+      .catch(() => toast.error('Failed to load GitHub repositories'))
       .finally(() => setLoading(false))
   }, [open])
 
-  const filtered = repos.filter(
+  useEffect(() => {
+    if (!open) return
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const filtered = githubRepos.filter(
     (r) =>
-      !alreadyImportedIds.includes(r.id) &&
-      r.full_name.toLowerCase().includes(search.toLowerCase()),
+      !search ||
+      r.full_name.toLowerCase().includes(search.toLowerCase()) ||
+      r.language?.toLowerCase().includes(search.toLowerCase()),
   )
 
-  async function handleImport(repo: GitHubRepo) {
-    setImporting(repo.id)
+  async function handleImport(ghRepo: GitHubRepo) {
+    setImporting(ghRepo.id)
     try {
       const res = await api.post<{ success: boolean; data: { repository: Repository } }>(
         '/repositories',
         {
-          github_repo_id: repo.id,
-          owner: repo.owner.login,
-          name: repo.name,
+          githubRepoId: ghRepo.id,
+          name: ghRepo.name,
+          owner: ghRepo.owner.login,
+          fullName: ghRepo.full_name,
+          description: ghRepo.description,
+          isPrivate: ghRepo.private,
+          defaultBranch: ghRepo.default_branch,
+          language: ghRepo.language,
+          htmlUrl: ghRepo.html_url,
         },
       )
       onImported(res.data.data.repository)
-      toast.success(`${repo.full_name} imported!`)
+      toast.success(`${ghRepo.full_name} connected`)
       onClose()
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-        'Failed to import repository'
-      toast.error(message)
+      toast.error(getErrorMessage(err, 'Failed to connect repository'))
     } finally {
       setImporting(null)
     }
   }
 
-  if (!open) return null
-
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Import a repository"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+      style={{ background: 'rgba(7,10,15,0.75)', backdropFilter: 'blur(4px)' }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      {/* Modal */}
-      <div className="relative w-full max-w-lg glass-card p-6 animate-slide-up">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-5">
+        className="w-full max-w-lg max-h-[80vh] flex flex-col rounded-[10px] shadow-xl animate-scale-in"
+        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+      >
+        {/* Modal header */}
+        <div
+          className="flex items-center justify-between px-5 py-4 shrink-0"
+          style={{ borderBottom: '1px solid var(--border)' }}
+        >
           <div>
-            <h2 className="text-lg font-bold text-slate-100">Import Repository</h2>
-            <p className="text-sm text-slate-400">Select a GitHub repository to connect.</p>
+            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Connect Repository
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Select a GitHub repository to connect to CDGS
+            </p>
           </div>
           <button
-            id="import-modal-close"
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-white/5 text-slate-400 hover:text-slate-200
-                       transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+            className="btn btn-ghost p-1.5"
             aria-label="Close"
           >
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
+            <X size={16} />
           </button>
         </div>
 
         {/* Search */}
-        <input
-          id="import-repo-search"
-          type="search"
-          placeholder="Search repositories…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full px-4 py-2.5 mb-4 rounded-xl bg-white/5 border border-white/10
-                     text-sm text-slate-100 placeholder-slate-500
-                     focus:outline-none focus:ring-2 focus:ring-brand-400 focus:border-transparent"
-          aria-label="Search repositories"
-        />
+        <div className="px-4 py-3 shrink-0" style={{ borderBottom: '1px solid var(--border)' }}>
+          <div className="relative">
+            <Search
+              size={13}
+              className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              placeholder="Search your repositories..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              autoFocus
+              className="input pl-9 text-sm w-full"
+            />
+          </div>
+        </div>
 
         {/* Repo list */}
-        <div className="max-h-80 overflow-y-auto scrollbar-hide space-y-1.5">
+        <div className="overflow-y-auto flex-1">
           {loading ? (
-            <div className="flex justify-center py-8">
-              <div className="w-6 h-6 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+            <div className="p-4 space-y-2">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="skeleton h-12 rounded-[6px]" />
+              ))}
             </div>
           ) : filtered.length === 0 ? (
-            <p className="text-center text-slate-500 py-8 text-sm">
-              {repos.length === 0
-                ? 'No repositories found. Connect more repos on GitHub.'
-                : 'All matching repositories are already imported.'}
-            </p>
+            <div className="empty-state py-10">
+              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                {search ? `No results for "${search}"` : 'No repositories available'}
+              </p>
+            </div>
           ) : (
-            filtered.map((repo) => (
-              <div
-                key={repo.id}
-                id={`import-repo-item-${repo.id}`}
-                className="flex items-center justify-between gap-3 px-4 py-3
-                           rounded-xl hover:bg-white/5 transition-colors group"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-200 truncate">
-                    {repo.full_name}
-                  </p>
-                  {repo.description && (
-                    <p className="text-xs text-slate-500 truncate">{repo.description}</p>
-                  )}
-                </div>
-                <button
-                  id={`import-btn-${repo.id}`}
-                  type="button"
-                  disabled={importing === repo.id}
-                  onClick={() => { void handleImport(repo) }}
-                  className="shrink-0 btn-primary !py-1.5 !px-3 !text-xs
-                             disabled:opacity-50 disabled:cursor-not-allowed disabled:translate-y-0"
-                >
-                  {importing === repo.id ? 'Importing…' : 'Import'}
-                </button>
-              </div>
-            ))
+            <div className="divide-y" style={{ '--tw-divide-color': 'var(--border-muted)' } as React.CSSProperties}>
+              {filtered.map((repo) => {
+                const alreadyImported = alreadyImportedIds.includes(repo.id)
+                const isImporting = importing === repo.id
+                const langColor = repo.language ? (LANG_COLORS[repo.language] ?? '#9AA4B2') : null
+
+                return (
+                  <div
+                    key={repo.id}
+                    className="flex items-center justify-between px-5 py-3 transition-colors"
+                    style={{ opacity: alreadyImported ? 0.5 : 1 }}
+                    onMouseEnter={(e) => { if (!alreadyImported) e.currentTarget.style.background = 'var(--bg-hover)' }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                          {repo.full_name}
+                        </span>
+                        <span style={{ color: 'var(--text-disabled)', flexShrink: 0 }}>
+                          {repo.private ? <Lock size={10} /> : <Unlock size={10} />}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 mt-0.5">
+                        {repo.language && langColor && (
+                          <span
+                            className="flex items-center gap-1 text-[11px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <Circle size={7} fill={langColor} style={{ color: langColor }} />
+                            {repo.language}
+                          </span>
+                        )}
+                        {repo.description && (
+                          <span
+                            className="text-[11px] truncate"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {repo.description}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="ml-4 shrink-0">
+                      {alreadyImported ? (
+                        <span className="text-xs" style={{ color: 'var(--text-disabled)' }}>
+                          Connected
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isImporting}
+                          onClick={() => { void handleImport(repo) }}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {isImporting ? (
+                            <svg className="animate-spin w-3 h-3" viewBox="0 0 24 24" fill="none">
+                              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.3" />
+                              <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+                            </svg>
+                          ) : (
+                            <Plus size={13} />
+                          )}
+                          {isImporting ? 'Connecting…' : 'Connect'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
       </div>

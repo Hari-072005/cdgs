@@ -1,14 +1,19 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import toast from 'react-hot-toast'
+import { RefreshCw, Zap, Workflow } from 'lucide-react'
 import { api, getErrorMessage } from '../lib/api'
+import StatusPill from './ui/StatusPill'
+import PipelineFlowGraph from './pipeline/PipelineFlowGraph'
+
 
 export interface PipelineRunItem {
   id: string
   commit_sha: string
   branch: string
   status: 'queued' | 'running' | 'success' | 'failed' | 'retrying'
-  current_stage: 'webhook' | 'clone' | 'diff' | 'docgen' | 'ai' | 'publish'
+  current_stage: 'webhook' | 'clone' | 'diff' | 'docgen' | 'ai' | 'publish' | string
   duration_ms: number | null
+  error_message?: string | null
   created_at: string
   repository?: {
     full_name: string
@@ -16,174 +21,239 @@ export interface PipelineRunItem {
   }
 }
 
-function getStatusBadge(status: PipelineRunItem['status']) {
-  switch (status) {
-    case 'success':
-      return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-    case 'running':
-      return 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-    case 'queued':
-      return 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-    case 'retrying':
-      return 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-    case 'failed':
-      return 'bg-red-500/10 text-red-400 border-red-500/20'
-    default:
-      return 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-  }
-}
-
 export default function PipelineRunsTable() {
   const [runs, setRuns] = useState<PipelineRunItem[]>([])
   const [loading, setLoading] = useState(true)
   const [triggeringAll, setTriggeringAll] = useState(false)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
 
-  const fetchRuns = useCallback((showSpinner = true) => {
+  const fetchRuns = useCallback((showSpinner = false) => {
     if (showSpinner) setLoading(true)
     api
       .get<{ success: boolean; data: { runs: PipelineRunItem[]; total: number } }>(
         '/pipeline-runs?limit=10',
       )
-      .then((res) => setRuns(res.data.data.runs ?? []))
-      .catch(() => setRuns([]))
-      .finally(() => {
-        if (showSpinner) setLoading(false)
+      .then((res) => {
+        setRuns(res.data?.data?.runs ?? [])
       })
+      .catch(() => setRuns([]))
+      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
     fetchRuns(true)
   }, [fetchRuns])
 
-  // Poll active runs every 3 seconds if any run is active
   useEffect(() => {
-    const hasActiveRun = runs.some((r) => r.status === 'queued' || r.status === 'running')
-    if (!hasActiveRun) return
-
-    const interval = setInterval(() => {
-      fetchRuns(false)
-    }, 3000)
-
+    const hasActive = runs.some((r) => r.status === 'queued' || r.status === 'running')
+    if (!hasActive) return
+    const interval = setInterval(() => fetchRuns(false), 4000)
     return () => clearInterval(interval)
   }, [runs, fetchRuns])
 
-  async function handleTriggerAllPipelines() {
+  const selectedRun = useMemo(
+    () => (selectedRunId ? runs.find((r) => r.id === selectedRunId) ?? null : null),
+    [runs, selectedRunId],
+  )
+
+  async function handleTriggerAll() {
     setTriggeringAll(true)
     try {
       const res = await api.post<{ success: boolean; message: string }>('/repositories/trigger-all')
-      toast.success(res.data.message || 'Triggered pipeline runs for all repositories!')
+      toast.success(res.data.message || 'Pipeline runs triggered')
       fetchRuns(true)
     } catch (err: unknown) {
-      toast.error(getErrorMessage(err, 'Failed to trigger pipelines.'))
+      toast.error(getErrorMessage(err, 'Failed to trigger pipelines'))
     } finally {
       setTriggeringAll(false)
     }
   }
 
+  function formatDuration(ms: number | null) {
+    if (ms === null) return '—'
+    if (ms < 1000) return `${ms}ms`
+    return `${(ms / 1000).toFixed(1)}s`
+  }
+
+  function timeAgo(dateStr: string) {
+    const diff = Date.now() - new Date(dateStr).getTime()
+    const mins = Math.floor(diff / 60000)
+    if (mins < 1) return 'just now'
+    if (mins < 60) return `${mins}m ago`
+    return `${Math.floor(mins / 60)}h ago`
+  }
+
   return (
-    <div className="glass-card p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div>
-          <h2 className="text-xl font-extrabold text-slate-100 mb-1">Recent Pipeline Runs</h2>
-          <p className="text-xs text-slate-400">
-            Real-time change detection & processing history across your repositories.
-          </p>
+    <div className="space-y-4">
+      {/* Header */}
+      <div
+        className="rounded-[8px] overflow-hidden"
+        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
+      >
+        <div
+          className="flex items-center justify-between px-4 py-3"
+          style={{ borderBottom: '1px solid var(--border)' }}
+        >
+          <div>
+            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Recent Pipeline Runs
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Live BullMQ execution feed
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={triggeringAll}
+              onClick={() => { void handleTriggerAll() }}
+              className="btn btn-primary btn-sm"
+            >
+              {triggeringAll ? (
+                <RefreshCw size={13} className="animate-spin" />
+              ) : (
+                <Zap size={13} />
+              )}
+              {triggeringAll ? 'Triggering…' : 'Trigger All'}
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchRuns(true)}
+              disabled={loading}
+              className="btn btn-secondary btn-sm"
+              aria-label="Refresh"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            disabled={triggeringAll}
-            onClick={() => { void handleTriggerAllPipelines() }}
-            className="btn-primary !py-1.5 !px-3 !text-xs flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <span className={triggeringAll ? 'animate-spin inline-block' : ''}>⚡</span>
-            {triggeringAll ? 'Triggering…' : 'Run Pipeline for All Repos'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fetchRuns(true)}
-            disabled={loading}
-            className="btn-secondary !py-1.5 !px-3 !text-xs flex items-center gap-1.5"
-          >
-            <span className={loading ? 'animate-spin inline-block' : ''}>↻</span>
-            Refresh
-          </button>
-        </div>
+        {/* Table */}
+        {loading ? (
+          <div className="p-6 space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="skeleton h-10 rounded-[4px]" />
+            ))}
+          </div>
+        ) : runs.length === 0 ? (
+          <div className="empty-state py-12">
+            <Workflow size={20} className="empty-state-icon mb-2" />
+            <p className="text-sm font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+              No pipeline runs yet
+            </p>
+            <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
+              Connect a repository and trigger a pipeline run.
+            </p>
+            <button
+              type="button"
+              disabled={triggeringAll}
+              onClick={() => { void handleTriggerAll() }}
+              className="btn btn-primary btn-sm"
+            >
+              <Zap size={13} />
+              Trigger Run
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table" aria-label="Recent pipeline runs">
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th>Commit</th>
+                  <th>Branch</th>
+                  <th>Status</th>
+                  <th>Stage</th>
+                  <th>Duration</th>
+                  <th>Started</th>
+                  <th className="text-right">Graph</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((run) => {
+                  const isSelected = selectedRunId === run.id
+                  return (
+                    <tr
+                      key={run.id}
+                      onClick={() => setSelectedRunId(isSelected ? null : run.id)}
+                      className="cursor-pointer"
+                      style={{
+                        background: isSelected ? 'var(--bg-hover)' : 'transparent',
+                      }}
+                    >
+                      <td>
+                        <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                          {run.repository?.full_name ?? '—'}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className="font-mono text-xs"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          {run.commit_sha.slice(0, 7)}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className="text-xs font-mono px-1.5 py-0.5 rounded-[4px]"
+                          style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+                        >
+                          {run.branch}
+                        </span>
+                      </td>
+                      <td>
+                        <StatusPill status={run.status} size="xs" />
+                      </td>
+                      <td>
+                        <span className="text-xs capitalize" style={{ color: 'var(--text-secondary)' }}>
+                          {run.current_stage}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+                          {formatDuration(run.duration_ms)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="text-xs" style={{ color: 'var(--text-disabled)' }}>
+                          {timeAgo(run.created_at)}
+                        </span>
+                      </td>
+                      <td className="text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRunId(isSelected ? null : run.id)}
+                          className="btn btn-ghost btn-sm text-xs"
+                          style={{ color: isSelected ? 'var(--accent)' : 'var(--text-muted)' }}
+                        >
+                          {isSelected ? 'Close' : 'Inspect'}
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <div className="w-6 h-6 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
-        </div>
-      ) : runs.length === 0 ? (
-        <div className="py-12 text-center text-slate-400 text-sm border border-dashed border-white/10 rounded-xl space-y-4">
-          <p>No pipeline runs recorded yet. Run pipelines for existing repos or push code to trigger runs automatically.</p>
-          <button
-            type="button"
-            disabled={triggeringAll}
-            onClick={() => { void handleTriggerAllPipelines() }}
-            className="btn-primary text-xs inline-flex items-center gap-1.5"
-          >
-            <span className={triggeringAll ? 'animate-spin inline-block' : ''}>⚡</span>
-            {triggeringAll ? 'Running Pipelines…' : '⚡ Run Pipeline for All Repositories Now'}
-          </button>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left" aria-label="Recent pipeline runs">
-            <thead>
-              <tr className="border-b border-white/8 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                <th className="pb-3">Repository</th>
-                <th className="pb-3">Commit</th>
-                <th className="pb-3">Branch</th>
-                <th className="pb-3">Status</th>
-                <th className="pb-3">Current Stage</th>
-                <th className="pb-3">Duration</th>
-                <th className="pb-3 text-right">Created</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5 font-mono text-xs">
-              {runs.map((run) => (
-                <tr key={run.id} className="hover:bg-white/3 transition-colors">
-                  <td className="py-3 font-sans font-medium text-slate-200">
-                    {run.repository?.full_name ?? '—'}
-                  </td>
-                  <td className="py-3 text-brand-400 font-bold">
-                    {run.commit_sha.slice(0, 7)}
-                  </td>
-                  <td className="py-3 text-slate-300">
-                    {run.branch}
-                  </td>
-                  <td className="py-3 font-sans">
-                    <span
-                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border uppercase ${getStatusBadge(
-                        run.status,
-                      )}`}
-                    >
-                      {run.status}
-                    </span>
-                  </td>
-                  <td className="py-3 font-sans text-slate-300 capitalize">
-                    {run.current_stage}
-                  </td>
-                  <td className="py-3 text-slate-400">
-                    {run.duration_ms !== null ? `${run.duration_ms} ms` : '—'}
-                  </td>
-                  <td className="py-3 text-slate-500 text-right font-sans text-[11px]">
-                    {new Date(run.created_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* Pipeline Graph Drawer */}
+      {selectedRun && (
+        <PipelineFlowGraph
+          runId={selectedRun.id}
+          commitSha={selectedRun.commit_sha}
+          branch={selectedRun.branch}
+          currentStage={selectedRun.current_stage}
+          status={selectedRun.status}
+          errorMessage={selectedRun.error_message}
+          durationMs={selectedRun.duration_ms}
+          createdAt={selectedRun.created_at}
+        />
       )}
     </div>
   )
 }
+
 

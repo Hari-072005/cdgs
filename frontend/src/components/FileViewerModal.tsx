@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
+import { FileCode2, Copy, Check, X, ExternalLink } from 'lucide-react'
 import { api } from '../lib/api'
 
 interface FileContentData {
@@ -27,6 +28,10 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/**
+ * FileViewerModal — IDE-style code viewer. No emojis. Lucide icons.
+ * JetBrains Mono, line numbers, copy, external link.
+ */
 export default function FileViewerModal({ repoId, filePath, onClose }: FileViewerModalProps) {
   const [data, setData] = useState<FileContentData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -47,16 +52,25 @@ export default function FileViewerModal({ repoId, filePath, onClose }: FileViewe
       .finally(() => setLoading(false))
   }, [repoId, filePath, onClose])
 
+  useEffect(() => {
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => document.removeEventListener('keydown', handleKey)
+  }, [onClose])
+
   if (!filePath) return null
 
   const lines = data?.file.content ? data.file.content.split('\n') : []
 
   function handleCopy() {
     if (!data?.file.content) return
-    navigator.clipboard.writeText(data.file.content)
-    setCopied(true)
-    toast.success('File content copied to clipboard')
-    setTimeout(() => setCopied(false), 2000)
+    void navigator.clipboard.writeText(data.file.content).then(() => {
+      setCopied(true)
+      toast.success('Copied to clipboard')
+      setTimeout(() => setCopied(false), 2000)
+    })
   }
 
   return (
@@ -64,89 +78,124 @@ export default function FileViewerModal({ repoId, filePath, onClose }: FileViewe
       role="dialog"
       aria-modal="true"
       aria-label={`Viewing ${filePath}`}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6"
     >
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+        className="absolute inset-0"
+        style={{ background: 'rgba(7,10,15,0.82)', backdropFilter: 'blur(4px)' }}
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Modal Container */}
-      <div className="relative w-full max-w-4xl max-h-[85vh] glass-card flex flex-col overflow-hidden animate-slide-up shadow-2xl border border-white/10">
+      {/* Modal */}
+      <div
+        className="relative w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden animate-scale-in rounded-[10px]"
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          boxShadow: '0 24px 48px -12px rgba(0,0,0,0.7)',
+        }}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-slate-900/80">
+        <div
+          className="flex items-center justify-between px-5 py-3 shrink-0"
+          style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)' }}
+        >
           <div className="flex items-center gap-3 min-w-0">
-            <span className="text-xl">📄</span>
+            <FileCode2 size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div className="min-w-0">
-              <h2 className="text-base font-bold text-slate-100 font-mono truncate">
+              <h2
+                className="text-sm font-medium font-mono truncate"
+                style={{ color: 'var(--text-primary)' }}
+              >
                 {filePath}
               </h2>
               {data && (
-                <p className="text-xs text-slate-400">
-                  {formatBytes(data.file.size)} • {lines.length} lines
+                <p className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {formatBytes(data.file.size)} · {lines.length} lines · {data.file.sha.slice(0, 7)}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {data?.editUrl && (
               <a
                 href={data.editUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold
-                           bg-brand-600 hover:bg-brand-500 text-white
-                           transition-all duration-150 flex items-center gap-1.5 shadow-md shadow-brand-900/40"
+                className="btn btn-secondary btn-sm flex items-center gap-1.5"
               >
-                <span>✏️</span> Edit on GitHub ↗
+                <ExternalLink size={12} />
+                GitHub
               </a>
             )}
-
             <button
               type="button"
               onClick={handleCopy}
               disabled={!data?.file.content}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium
-                         bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white
-                         transition-colors border border-white/10 disabled:opacity-40"
+              className="btn btn-secondary btn-sm"
             >
-              {copied ? '✓ Copied' : 'Copy'}
+              {copied ? <Check size={12} style={{ color: 'var(--status-success)' }} /> : <Copy size={12} />}
+              {copied ? 'Copied' : 'Copy'}
             </button>
-
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
+              className="btn btn-ghost p-1.5 h-8 w-8"
               aria-label="Close"
             >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
+              <X size={15} />
             </button>
           </div>
         </div>
 
-        {/* Content Viewer Body */}
-        <div className="flex-1 overflow-y-auto bg-[#0d1117] p-4 text-xs font-mono text-slate-200">
+        {/* Code Content */}
+        <div
+          className="flex-1 overflow-y-auto overflow-x-auto p-0"
+          style={{
+            background: '#070A0F',
+            fontFamily: "'JetBrains Mono', 'Fira Code', ui-monospace, monospace",
+            fontSize: '12.5px',
+            lineHeight: 1.65,
+          }}
+        >
           {loading ? (
-            <div className="flex justify-center py-16">
-              <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+            <div className="flex flex-col items-center justify-center py-20 gap-3">
+              <svg className="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="10" stroke="var(--border-hover)" strokeWidth="2.5" />
+                <path d="M12 2a10 10 0 0 1 10 10" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+              <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>Loading file…</p>
             </div>
           ) : !data?.file.content ? (
-            <div className="py-12 text-center text-slate-500">
-              Binary or empty file cannot be previewed directly.
+            <div className="py-16 text-center" style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
+              Binary or empty file — cannot be previewed.
             </div>
           ) : (
             <div className="table w-full select-text border-collapse">
               {lines.map((line, idx) => (
-                <div key={idx} className="table-row hover:bg-white/5">
-                  <div className="table-cell text-right pr-4 text-slate-600 select-none w-10 text-[11px]">
+                <div
+                  key={idx}
+                  className="table-row"
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.025)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <div
+                    className="table-cell text-right pr-4 select-none w-12 py-0.5"
+                    style={{
+                      color: '#3D4A5C',
+                      borderRight: '1px solid #161E2B',
+                      fontSize: '11px',
+                    }}
+                  >
                     {idx + 1}
                   </div>
-                  <div className="table-cell whitespace-pre-wrap break-all leading-relaxed pl-2 text-slate-300">
+                  <div
+                    className="table-cell whitespace-pre break-all leading-relaxed pl-4 py-0.5"
+                    style={{ color: '#9AA4B2' }}
+                  >
                     {line || ' '}
                   </div>
                 </div>

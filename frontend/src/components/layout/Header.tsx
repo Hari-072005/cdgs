@@ -1,53 +1,165 @@
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import Nav from './Nav'
+import { NavLink } from 'react-router-dom'
+import { Search, Sun, Moon } from 'lucide-react'
+import CdgsLogo from '../ui/CdgsLogo'
+import NotificationBell from '../NotificationBell'
 import UserMenu from '../UserMenu'
 import AuthButton from '../AuthButton'
-import NotificationBell from '../NotificationBell'
+import CommandPalette from '../ui/CommandPalette'
 import { useAuthStore } from '../../store/authStore'
+import { applyTheme, getStoredTheme, resolveTheme } from '../../lib/theme'
+
+const NAV_PUBLIC = [
+  { to: '/', label: 'Overview', end: true },
+] as const
+
+const NAV_PROTECTED = [
+  { to: '/dashboard',    label: 'Overview',       end: false },
+  { to: '/repositories', label: 'Repositories',   end: false },
+] as const
 
 /**
- * Site-wide header — shows UserMenu when authenticated, AuthButton otherwise.
+ * CDGS Global Header
+ * Compact, professional, consistent across all pages.
+ * No emojis. No "v2.0". No oversized branding.
  */
 export default function Header() {
   const { isAuthenticated, user, isLoading } = useAuthStore()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+
+  useEffect(() => {
+    setTheme(resolveTheme(getStoredTheme()))
+  }, [])
+
+  // Cmd/Ctrl+K shortcut
+  useEffect(() => {
+    function handler(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault()
+        setPaletteOpen((p) => !p)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
+  function toggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark'
+    applyTheme(next)
+    setTheme(next)
+  }
+
+  const navLinks = isAuthenticated ? NAV_PROTECTED : NAV_PUBLIC
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/8 backdrop-blur-md bg-surface/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          {/* Logo */}
+    <>
+      <header
+        className="sticky top-0 z-50 h-14 flex items-center"
+        style={{
+          background: 'rgba(7,10,15,0.88)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
+        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+
+          {/* Left: Logo */}
           <Link
             to="/"
             id="header-logo"
-            className="flex items-center gap-2.5 group focus-visible:outline-none"
+            className="flex items-center shrink-0 focus-visible:outline-none"
+            aria-label="CDGS Home"
           >
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-500 to-violet-600
-                            flex items-center justify-center shadow-lg shadow-brand-900/50
-                            group-hover:shadow-brand-800/60 transition-shadow duration-200">
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                <path
-                  d="M3 5L9 2L15 5V9C15 12.866 12.3137 16.3137 9 17C5.68629 16.3137 3 12.866 3 9V5Z"
-                  stroke="white" strokeWidth="1.5" strokeLinejoin="round"
-                />
-                <path
-                  d="M6.5 9L8 10.5L11.5 7"
-                  stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <span className="font-bold text-sm tracking-wide text-slate-100">CDGS</span>
+            <CdgsLogo size={22} />
           </Link>
 
-          {/* Right side */}
-          <div className="flex items-center gap-3">
-            <Nav />
+          {/* Center: Navigation */}
+          <nav aria-label="Primary navigation" className="hidden sm:flex items-center gap-1">
+            {navLinks.map(({ to, label, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className={({ isActive }) =>
+                  `nav-item text-sm px-3 py-1.5 rounded-[6px] transition-all duration-150 ${
+                    isActive ? 'active font-medium' : ''
+                  }`
+                }
+                style={({ isActive }) => ({
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  background: isActive ? 'var(--bg-elevated)' : 'transparent',
+                })}
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
 
-            {/* Notification Bell — authenticated only */}
+          {/* Right: Actions */}
+          <div className="flex items-center gap-2">
+            {/* Search / Command palette trigger */}
+            <button
+              id="header-search"
+              type="button"
+              aria-label="Open command palette (Ctrl+K)"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden md:flex items-center gap-2 h-8 px-3 rounded-[6px] text-xs transition-all duration-150"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Search size={13} />
+              <span>Search...</span>
+              <kbd
+                className="ml-2 text-[10px] px-1 py-0.5 rounded font-mono"
+                style={{ background: 'var(--bg-hover)', color: 'var(--text-disabled)' }}
+              >
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* Mobile search icon */}
+            <button
+              type="button"
+              aria-label="Open command palette"
+              onClick={() => setPaletteOpen(true)}
+              className="md:hidden btn btn-ghost p-2 h-8 w-8"
+            >
+              <Search size={15} />
+            </button>
+
+            {/* Theme toggle */}
+            <button
+              id="header-theme"
+              type="button"
+              aria-label="Toggle theme"
+              onClick={toggleTheme}
+              className="btn btn-ghost p-2 h-8 w-8"
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+
+            {/* Notification bell — authed only */}
             {isAuthenticated && <NotificationBell />}
+
+            {/* Divider */}
+            <div
+              className="h-5 w-px hidden sm:block"
+              style={{ background: 'var(--border)' }}
+            />
 
             {/* Auth control */}
             {isLoading ? (
-              <div className="w-8 h-8 rounded-full bg-white/5 animate-pulse" aria-label="Loading" />
+              <div
+                className="h-7 w-7 rounded-full skeleton"
+                aria-label="Loading"
+              />
             ) : isAuthenticated && user ? (
               <UserMenu user={user} />
             ) : (
@@ -55,8 +167,9 @@ export default function Header() {
             )}
           </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+    </>
   )
 }
-

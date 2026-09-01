@@ -1,143 +1,189 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import toast from 'react-hot-toast'
+import { ChevronDown, User, GitFork, LogOut, Sun, Moon, Monitor } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuthStore, type AuthUser } from '../store/authStore'
+import { applyTheme, getStoredTheme } from '../lib/theme'
+import toast from 'react-hot-toast'
 
 interface UserMenuProps {
   user: AuthUser
 }
 
 /**
- * UserMenu — avatar dropdown for authenticated users.
- * Shows profile links and logout button.
+ * User menu dropdown — professional GitHub-connected account controls.
+ * No emojis. Lucide icons.
  */
 export default function UserMenu({ user }: UserMenuProps) {
-  const [open, setOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const { clearUser } = useAuthStore()
   const navigate = useNavigate()
-  const clearUser = useAuthStore((s) => s.clearUser)
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
 
-  // Close on outside click
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+    function handler(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
   }, [])
 
   async function handleLogout() {
+    setOpen(false)
     try {
       await api.post('/auth/logout')
       clearUser()
-      toast.success('Signed out successfully')
+      toast.success('Signed out')
       navigate('/login')
     } catch {
-      toast.error('Logout failed. Please try again.')
+      clearUser()
+      navigate('/login')
     }
   }
 
-  const initials = (user.githubName ?? user.githubLogin)
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
+  function handleTheme(theme: 'dark' | 'light' | 'system') {
+    applyTheme(theme)
+    setOpen(false)
+  }
+
+  const displayName = user.githubName ?? user.githubLogin
+  const currentTheme = getStoredTheme()
 
   return (
-    <div ref={menuRef} className="relative">
-      {/* Avatar trigger */}
+    <div ref={ref} className="relative">
       <button
-        id="user-menu-trigger"
+        id="user-menu"
         type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="true"
+        aria-label="Account menu"
         aria-expanded={open}
-        className="flex items-center gap-2 rounded-xl px-2 py-1.5
-                   hover:bg-white/5 transition-colors duration-150
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+        onClick={() => setOpen((p) => !p)}
+        className="flex items-center gap-2 h-8 pl-1.5 pr-2 rounded-[6px] transition-all duration-150"
+        style={{
+          background: open ? 'var(--bg-hover)' : 'transparent',
+          border: open ? '1px solid var(--border-hover)' : '1px solid transparent',
+        }}
       >
         {user.githubAvatarUrl ? (
           <img
             src={user.githubAvatarUrl}
-            alt={`${user.githubLogin}'s avatar`}
-            className="w-8 h-8 rounded-full ring-2 ring-brand-500/30"
+            alt={displayName}
+            className="h-6 w-6 rounded-full"
           />
         ) : (
-          <div className="w-8 h-8 rounded-full bg-brand-600 flex items-center justify-center
-                          text-xs font-bold text-white ring-2 ring-brand-500/30">
-            {initials}
-          </div>
+          <span
+            className="h-6 w-6 rounded-full flex items-center justify-center text-xs font-semibold"
+            style={{ background: 'var(--accent)', color: '#fff' }}
+          >
+            {displayName[0]?.toUpperCase()}
+          </span>
         )}
-        <span className="text-sm text-slate-300 font-medium hidden sm:block">
-          {user.githubLogin}
-        </span>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 14 14"
-          fill="none"
-          aria-hidden="true"
-          className={`text-slate-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
-        >
-          <path d="M2 4.5L7 9.5L12 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDown
+          size={12}
+          style={{ color: 'var(--text-muted)', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+        />
       </button>
 
-      {/* Dropdown */}
       {open && (
         <div
-          role="menu"
-          className="absolute right-0 top-full mt-2 w-52 rounded-2xl
-                     border border-white/10 bg-surface-50 shadow-2xl shadow-black/40
-                     backdrop-blur-md py-1 z-50 animate-fade-in"
+          className="absolute right-0 top-full mt-2 w-56 rounded-[10px] shadow-xl animate-scale-in z-50 overflow-hidden"
+          style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+          }}
         >
           {/* User info header */}
-          <div className="px-4 py-3 border-b border-white/8">
-            <p className="text-sm font-semibold text-slate-100 truncate">
-              {user.githubName ?? user.githubLogin}
+          <div
+            className="px-4 py-3"
+            style={{ borderBottom: '1px solid var(--border)' }}
+          >
+            <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+              {displayName}
             </p>
-            <p className="text-xs text-slate-400 truncate">
+            <p className="text-[11px] truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
               @{user.githubLogin}
             </p>
           </div>
 
-          {/* Links */}
+          {/* Nav items */}
           <div className="py-1">
             {[
-              { to: '/dashboard', label: 'Dashboard', id: 'menu-dashboard' },
-              { to: '/repositories', label: 'Repositories', id: 'menu-repos' },
-              { to: '/profile', label: 'Profile', id: 'menu-profile' },
-            ].map(({ to, label, id }) => (
+              { to: '/profile', icon: <User size={13} />, label: 'Account' },
+              { to: '/repositories', icon: <GitFork size={13} />, label: 'Repositories' },
+            ].map(({ to, icon, label }) => (
               <Link
                 key={to}
-                id={id}
                 to={to}
-                role="menuitem"
                 onClick={() => setOpen(false)}
-                className="flex items-center px-4 py-2 text-sm text-slate-300
-                           hover:bg-white/5 hover:text-slate-100
-                           transition-colors duration-100"
+                className="flex items-center gap-3 px-4 py-2 text-sm transition-colors"
+                style={{ color: 'var(--text-secondary)' }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
               >
+                {icon}
                 {label}
               </Link>
             ))}
           </div>
 
-          {/* Logout */}
-          <div className="border-t border-white/8 py-1">
+          {/* Theme section */}
+          <div
+            className="py-1"
+            style={{ borderTop: '1px solid var(--border)' }}
+          >
+            <p className="px-4 py-1 text-[10px] uppercase tracking-wider font-semibold" style={{ color: 'var(--text-disabled)' }}>
+              Theme
+            </p>
+            {(
+              [
+                { val: 'dark' as const,   icon: <Moon size={12} />,    label: 'Dark' },
+                { val: 'light' as const,  icon: <Sun size={12} />,     label: 'Light' },
+                { val: 'system' as const, icon: <Monitor size={12} />, label: 'System' },
+              ] as const
+            ).map(({ val, icon, label }) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => handleTheme(val)}
+                className="w-full flex items-center gap-3 px-4 py-1.5 text-sm transition-colors"
+                style={{
+                  color: currentTheme === val ? 'var(--accent)' : 'var(--text-secondary)',
+                  background: 'transparent',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              >
+                {icon}
+                <span>{label}</span>
+                {currentTheme === val && (
+                  <span className="ml-auto text-[10px]" style={{ color: 'var(--accent)' }}>Active</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {/* Sign out */}
+          <div
+            className="py-1"
+            style={{ borderTop: '1px solid var(--border)' }}
+          >
             <button
-              id="menu-logout"
+              id="user-menu-signout"
               type="button"
-              role="menuitem"
-              onClick={() => { setOpen(false); void handleLogout() }}
-              className="flex items-center w-full px-4 py-2 text-sm text-red-400
-                         hover:bg-red-500/10 hover:text-red-300
-                         transition-colors duration-100"
+              onClick={() => void handleLogout()}
+              className="w-full flex items-center gap-3 px-4 py-2 text-sm transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'var(--bg-hover)'
+                e.currentTarget.style.color = 'var(--status-error)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'transparent'
+                e.currentTarget.style.color = 'var(--text-secondary)'
+              }}
             >
+              <LogOut size={13} />
               Sign out
             </button>
           </div>
