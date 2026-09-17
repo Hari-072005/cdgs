@@ -6,7 +6,8 @@ import type { Repository } from '../components/RepositoryCard'
 import FileViewerModal from '../components/FileViewerModal'
 import StatusPill from '../components/ui/StatusPill'
 import PipelineFlowGraph from '../components/pipeline/PipelineFlowGraph'
-import { AlertTriangle, ArrowLeft, Zap, RefreshCw, ExternalLink, Trash2, GitBranch, User, Calendar, Code2, Folder, FileCode2, GitCommit, Cpu, BarChart2, Search, Copy, Check, ChevronRight, Download } from 'lucide-react'
+import DocArtifactViewer from '../components/docs/DocArtifactViewer'
+import { AlertTriangle, ArrowLeft, Zap, RefreshCw, ExternalLink, Trash2, GitBranch, User, Calendar, Code2, Folder, FileCode2, GitCommit, Cpu, BarChart2, Search, ChevronRight, Download } from 'lucide-react'
 
 interface LanguageItem {
   name: string
