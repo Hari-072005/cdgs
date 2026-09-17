@@ -1,14 +1,17 @@
 {
   "name": "cdgs-root",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:worker": "npx wait-on tcp:6379 -t 60000 && npm --prefix backend run worker:dev",
-    "dev:tunnel": "ngrok http http://127.0.0.1:3000 --url=fairly-unfertilising-rank.ngrok-free.dev",
+    "dev:tunnel": "node scripts/start-tunnel.js",
     "dev:redis": "node scripts/start-redis.js",
     "dev": "concurrently -n \"REDIS,BACKEND,FRONTEND,WORKER,TUNNEL\" -c \"red,blue,magenta,yellow,cyan\" \"npm run dev:redis\" \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:worker\" \"npm run dev:tunnel\"",
+    "dev:local": "concurrently -n \"REDIS,BACKEND,FRONTEND,WORKER\" -c \"red,blue,magenta,yellow\" \"npm run dev:redis\" \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:worker\"",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "test": "npm --prefix backend test",
     "build:backend": "npm --prefix backend run build",
     "build:frontend": "npm --prefix frontend run build",
     "build": "npm run build:backend && npm run build:frontend"
