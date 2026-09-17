@@ -1,4 +1,5 @@
 import { getSupabaseClient } from '../db/supabaseClient'
+import { config } from '../config'
 import { analyzeWorkspaceAndBuildUCM } from './parser.service'
 import { generateOverviewDoc } from './generators/overview.generator'
 import { generateGettingStartedDoc } from './generators/getting_started.generator'
@@ -12,9 +13,20 @@ import { generateDeploymentDoc } from './generators/deployment.generator'
 import { generateComponentsDoc } from './generators/components.generator'
 import { validateDocumentationQuality } from './quality.service'
 import { synthesizeAISummary } from './ai.service'
-import type { ChangeSet } from '../pipeline/pipeline.types'
+import { isAIConfigured } from './ai/client'
+import type { ChangeSet, PipelineLogLevel } from '../pipeline/pipeline.types'
 import type { DocumentationResult, GeneratedDocument } from './docgen.types'
 import { logger } from '../logger'
+
+/**
+ * Optional callbacks that let the pipeline worker surface progress from inside
+ * the documentation engine (explicit 'ai' / 'publish' stage transitions and
+ * streamed log lines). All hooks are optional and best-effort.
+ */
+export interface DocgenHooks {
+  onStage?: (stage: 'ai' | 'publish') => Promise<void> | void
+  log?: (message: string, level?: PipelineLogLevel) => Promise<void> | void
+}
 
 /**
  * Main orchestrator for Language-Agnostic Industry-Level Software Documentation Generation.
@@ -28,18 +40,48 @@ export async function generateAndPersistDocumentation(
   commitSha: string,
   workspaceDir: string,
   changeset: ChangeSet,
+  hooks: DocgenHooks = {},
 ): Promise<DocumentationResult> {
+  const emit = async (message: string, level: PipelineLogLevel = 'info'): Promise<void> => {
+    try {
+      await hooks.log?.(message, level)
+    } catch {
+      /* hooks are best-effort */
+    }
+  }
+  const stage = async (name: 'ai' | 'publish'): Promise<void> => {
+    try {
+      await hooks.onStage?.(name)
+    } catch (err) {
+      logger.warn({ err, runId, stage: name }, 'Docgen stage hook failed; continuing')
+    }
+  }
+
   logger.info({ repositoryId, repoFullName, commitSha }, 'Starting Industry-Level Documentation Generation Engine')
 
   // 1. Build Universal Code Model (UCM) from repository workspace
   const ucm = await analyzeWorkspaceAndBuildUCM(repoFullName, commitSha, workspaceDir, changeset)
+  await emit('Universal Code Model built from workspace analysis', 'success')
 
   // 2. Synthesize AI summary / release notes
+  await stage('ai')
+  await emit(
+    isAIConfigured()
+      ? `AI synthesis started | model ${config.ai.openaiModel}`
+      : 'AI provider not configured; using deterministic AST engine',
+  )
+
   const aiResult = await synthesizeAISummary(repoFullName, changeset)
+  await emit(
+    `AI synthesis complete | model ${aiResult.modelUsed} | ${aiResult.tokensUsed} tokens`,
+    'success',
+  )
 
   // 3. Generate Dynamic Documentation Artifacts based on UCM discovery
   const generatedDocs: GeneratedDocument[] = []
   let totalTokenCount = aiResult.tokensUsed
+
+  await emit('Generating documentation artifacts (overview, architecture, API, modules, database, ...)')
 
   // Overview Page
   const overviewDoc = await generateOverviewDoc(ucm, changeset, aiResult.summaryText)
@@ -91,10 +133,17 @@ export async function generateAndPersistDocumentation(
   if (deploymentDoc) generatedDocs.push(deploymentDoc)
 
   // 4. Run Documentation Quality Gate & Audit Validation (Phase 17)
-  const { qualityDoc } = validateDocumentationQuality(ucm, generatedDocs)
+  const { report, qualityDoc } = validateDocumentationQuality(ucm, generatedDocs)
   generatedDocs.push(qualityDoc)
+  await emit(
+    `Generated ${generatedDocs.length} artifacts | quality gate ${report.passed ? 'passed' : 'flagged'} at ${report.score}%`,
+    report.passed ? 'success' : 'warn',
+  )
 
   // 5. Persist Versioned Snapshot to Supabase PostgreSQL
+  await stage('publish')
+  await emit('Persisting versioned documentation snapshot to Supabase')
+
   const supabase = getSupabaseClient()
 
   // Get max version_number for repo
@@ -143,6 +192,7 @@ export async function generateAndPersistDocumentation(
   }
 
   // Insert individual document artifacts
+  let persisted = 0
   for (const doc of generatedDocs) {
     try {
       const { error: docErr } = await supabase.from('documents').insert({
@@ -158,11 +208,16 @@ export async function generateAndPersistDocumentation(
       })
       if (docErr) {
         logger.warn({ err: docErr, file: doc.filePath }, 'Failed to insert document artifact')
+        await emit(`Failed to persist ${doc.filePath}: ${docErr.message}`, 'warn')
+      } else {
+        persisted++
       }
     } catch (err: unknown) {
       logger.warn({ err, file: doc.filePath }, 'Failed to insert document artifact')
     }
   }
+
+  await emit(`Snapshot v${newVersionNumber} stored | ${persisted}/${generatedDocs.length} artifacts persisted`, 'success')
 
   const result: DocumentationResult = {
     versionNumber: newVersionNumber,

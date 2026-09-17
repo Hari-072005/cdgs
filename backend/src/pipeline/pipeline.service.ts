@@ -1,18 +1,21 @@
 import { getSupabaseClient } from '../db/supabaseClient'
 import { HttpError } from '../middleware/errorHandler'
 import { logger } from '../logger'
+import { publishPipelineEvent } from './pipeline.events'
 import type {
   PipelineRun,
   CreatePipelineRunInput,
   UpdateStageProgressInput,
   CompletePipelineRunInput,
+  AppendPipelineLogInput,
   PipelineStageLog,
+  PipelineLogLevel,
 } from './pipeline.types'
 
 /**
  * Pipeline Service — Sole Writer to pipeline_runs and pipeline_stage_logs.
  * Encapsulates database transactions, status transitions, idempotency checks,
- * stage logging, and ChangeSet persistence.
+ * stage logging, ChangeSet persistence and real-time event emission.
  */
 
 /**
@@ -170,7 +173,7 @@ export async function createPipelineRun(
 }
 
 /**
- * Updates stage progress (called by Hari's webhook or Lokesh's worker).
+ * Updates stage progress (called by the webhook handler or the worker).
  */
 export async function updateStageProgress(
   input: UpdateStageProgressInput,
@@ -298,6 +301,21 @@ export async function completePipelineRun(
   // Log final stage completed
   await logStageTransition(input.runId, current.current_stage, input.status, input.errorMessage, durationMs)
 
+  // Broadcast terminal event so SSE clients can close cleanly
+  await publishPipelineEvent({
+    runId: input.runId,
+    type: 'complete',
+    stage: current.current_stage,
+    status: input.status,
+    level: input.status === 'success' ? 'success' : 'error',
+    message:
+      input.status === 'success'
+        ? `Pipeline completed successfully in ${(durationMs / 1000).toFixed(1)}s`
+        : `Pipeline failed: ${input.errorMessage ?? 'Unknown error'}`,
+    timestamp: finishedAt.toISOString(),
+    durationMs,
+  })
+
   logger.info({ runId: input.runId, status: input.status, durationMs }, 'Pipeline run completed')
 
   return updated as unknown as PipelineRun
@@ -384,7 +402,7 @@ export async function getPipelineRunById(
     throw new HttpError(403, 'FORBIDDEN', 'Access denied for requested pipeline run.')
   }
 
-  // Fetch stage logs
+  // Fetch stage logs (transitions + streamed log lines)
   const { data: stageLogs } = await supabase
     .from('pipeline_stage_logs')
     .select('*')
@@ -397,7 +415,62 @@ export async function getPipelineRunById(
   }
 }
 
-/** Helper: Log stage transitions */
+// ── Streamed log lines ───────────────────────────────────────────────────────
+
+/** Set once we detect the optional message/level columns are absent. */
+let stageLogMessageColumnsMissing = false
+
+/**
+ * Appends a human-readable log line to a run.
+ *
+ * The line is broadcast immediately to SSE subscribers and persisted to
+ * pipeline_stage_logs (requires migration 006). Persistence failures never
+ * interrupt the pipeline.
+ */
+export async function appendPipelineLog(input: AppendPipelineLogInput): Promise<void> {
+  const level: PipelineLogLevel = input.level ?? 'info'
+  const timestamp = new Date().toISOString()
+
+  await publishPipelineEvent({
+    runId: input.runId,
+    type: 'log',
+    stage: input.stage,
+    status: 'running',
+    level,
+    message: input.message,
+    timestamp,
+  })
+
+  if (stageLogMessageColumnsMissing) return
+
+  try {
+    const supabase = getSupabaseClient()
+    const { error } = await supabase.from('pipeline_stage_logs').insert({
+      run_id: input.runId,
+      stage: input.stage,
+      status: 'running',
+      level,
+      message: input.message,
+      error_message: null,
+      duration_ms: null,
+    })
+
+    if (error) {
+      if (/message|level|column|schema cache/i.test(error.message ?? '')) {
+        stageLogMessageColumnsMissing = true
+        logger.warn(
+          'pipeline_stage_logs is missing the message/level columns. Apply db/migrations/006_pipeline_stage_log_messages.sql to persist streamed log lines.',
+        )
+      } else {
+        logger.warn({ err: error, runId: input.runId }, 'Failed to persist pipeline log line')
+      }
+    }
+  } catch (err) {
+    logger.warn({ err, runId: input.runId }, 'appendPipelineLog threw unexpectedly')
+  }
+}
+
+/** Helper: Log stage transitions (DB row + real-time event) */
 async function logStageTransition(
   runId: string,
   stage: string,
@@ -417,4 +490,19 @@ async function logStageTransition(
   } catch (err) {
     logger.warn({ err, runId, stage }, 'Failed to write stage log')
   }
+
+  const level: PipelineLogLevel =
+    status === 'failed' ? 'error' : status === 'success' ? 'success' : 'info'
+
+  await publishPipelineEvent({
+    runId,
+    type: 'stage',
+    stage,
+    status,
+    level,
+    message: errorMessage
+      ? `Stage '${stage}' -> ${status} | ${errorMessage}`
+      : `Stage '${stage}' -> ${status}`,
+    durationMs: durationMs ?? null,
+  })
 }

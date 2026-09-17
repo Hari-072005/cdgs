@@ -7,6 +7,32 @@
 export type PipelineStatus = 'queued' | 'running' | 'success' | 'failed' | 'retrying'
 export type PipelineStage = 'webhook' | 'clone' | 'diff' | 'docgen' | 'ai' | 'publish'
 
+/** Canonical stage order shared by DB constraints, worker and UI. */
+export const PIPELINE_STAGE_ORDER: readonly PipelineStage[] = [
+  'webhook',
+  'clone',
+  'diff',
+  'docgen',
+  'ai',
+  'publish',
+]
+
+/** Severity of a streamed pipeline log line */
+export type PipelineLogLevel = 'info' | 'warn' | 'error' | 'success'
+
+/** Real-time event broadcast over Redis pub/sub and SSE */
+export interface PipelineEvent {
+  id: string
+  runId: string
+  type: 'stage' | 'log' | 'complete'
+  stage: PipelineStage | string
+  status: PipelineStatus | string
+  level: PipelineLogLevel
+  message: string
+  timestamp: string
+  durationMs?: number | null
+}
+
 /** Shared Contract #1: Queue Job Payload (Hari produces, Lokesh consumes) */
 export interface DocumentationPipelineJob {
   pipelineRunId: string
@@ -78,6 +104,10 @@ export interface PipelineStageLog {
   finished_at: string | null
   duration_ms: number | null
   error_message: string | null
+  /** Free-form log line (migration 006). Null for plain stage transitions. */
+  message?: string | null
+  /** Log severity (migration 006). */
+  level?: PipelineLogLevel | string | null
   created_at: string
 }
 
@@ -106,4 +136,12 @@ export interface CompletePipelineRunInput {
   status: 'success' | 'failed'
   changeset?: ChangeSet
   errorMessage?: string
+}
+
+/** Input DTO for appending a streamed log line to a run */
+export interface AppendPipelineLogInput {
+  runId: string
+  stage: PipelineStage | string
+  level?: PipelineLogLevel
+  message: string
 }

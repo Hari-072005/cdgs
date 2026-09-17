@@ -8,6 +8,7 @@ import {
   validateCompleteBody,
   listPipelineRunsHandler,
   getPipelineRunByIdHandler,
+  streamPipelineRunHandler,
   createPipelineRunHandler,
   updateStageHandler,
   completeRunHandler,
@@ -23,6 +24,12 @@ pipelineRouter.use(authenticate)
  * @desc  List pipeline runs for authenticated user
  */
 pipelineRouter.get('/', validateListQuery, listPipelineRunsHandler)
+
+/**
+ * @route GET /api/v1/pipeline-runs/:id/stream
+ * @desc  Server-Sent Events stream of live stage/log telemetry for a run
+ */
+pipelineRouter.get('/:id/stream', validateRunIdParam, streamPipelineRunHandler)
 
 /**
  * @route GET /api/v1/pipeline-runs/:id

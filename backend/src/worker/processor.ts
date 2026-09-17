@@ -1,28 +1,27 @@
 import type { Job } from 'bullmq'
 import { getSupabaseClient } from '../db/supabaseClient'
-import { updateStageProgress, completePipelineRun } from '../pipeline/pipeline.service'
+import { updateStageProgress, completePipelineRun, appendPipelineLog } from '../pipeline/pipeline.service'
 import { checkoutRepository, cleanupWorkspace, getWorkspacePath } from '../git/git.service'
 import { generateChangeSet } from '../git/diff.service'
 import { generateAndPersistDocumentation } from '../docgen/docgen.service'
 import { createNotification } from '../notifications/notifications.service'
-import type { DocumentationPipelineJob } from '../pipeline/pipeline.types'
+import type { DocumentationPipelineJob, PipelineLogLevel, PipelineStage } from '../pipeline/pipeline.types'
 import { logger } from '../logger'
 
 /**
- * Processes a DocumentationPipelineJob in the BullMQ worker.
+ * Core implementation for executing a DocumentationPipelineJob
+ * (used by the BullMQ worker and the in-process fallback executor).
  *
- * Workflow (Phase 3 + Phase 4):
+ * Workflow:
  * 1. Validate payload & fetch repository token
- * 2. Update stage = clone, status = running
- * 3. Checkout repo into isolated workspace
- * 4. Update stage = diff, status = running
- * 5. Generate ChangeSet via git diff
- * 6. Update stage = docgen, generate documentation artifacts
- * 7. Update stage = publish, complete pipeline run (status = success)
- * 8. ALWAYS cleanup workspace in finally block
- */
-/**
- * Core implementation for executing a DocumentationPipelineJob (works both via BullMQ worker & in-process fallback).
+ * 2. stage = clone   -> checkout repo into isolated workspace
+ * 3. stage = diff    -> generate ChangeSet via git diff
+ * 4. stage = docgen  -> build Universal Code Model
+ * 5. stage = ai      -> AI synthesis + AI-enhanced generators (via docgen hooks)
+ * 6. stage = publish -> persist versioned snapshot, complete run
+ * 7. ALWAYS cleanup workspace in finally block
+ *
+ * Every step emits a timestamped log line that is streamed to the UI over SSE.
  */
 export async function executePipelineJobDirectly(
   data: DocumentationPipelineJob,
@@ -31,14 +30,35 @@ export async function executePipelineJobDirectly(
   const runId = data.pipelineRunId
   // Parent workspace container: /tmp/cdgs-pipeline/<runId>/
   const workspacePath = getWorkspacePath(runId)
+  const repoLabel = `${data.owner}/${data.repo}`
+  const shortSha = data.afterSha.slice(0, 7)
+
+  let currentStage: PipelineStage = 'webhook'
+
+  const log = (message: string, level: PipelineLogLevel = 'info'): Promise<void> =>
+    appendPipelineLog({ runId, stage: currentStage, level, message })
+
+  const setStage = async (stage: PipelineStage): Promise<void> => {
+    currentStage = stage
+    await updateStageProgress({
+      runId,
+      stage,
+      status: 'running',
+      retryCount: stage === 'clone' ? attemptsMade : undefined,
+    })
+  }
 
   logger.info(
-    { pipelineRunId: runId, repo: `${data.owner}/${data.repo}`, attemptsMade },
+    { pipelineRunId: runId, repo: repoLabel, attemptsMade },
     'Executing DocumentationPipelineJob',
   )
 
   try {
     const supabase = getSupabaseClient()
+
+    await log(
+      `Worker picked up job for ${repoLabel} | ${data.branch} @ ${shortSha}${attemptsMade > 0 ? ` | retry #${attemptsMade}` : ''}`,
+    )
 
     // 1. Fetch encrypted GitHub access token from repository relation
     const { data: repoRecord, error: repoErr } = await supabase
@@ -52,16 +72,12 @@ export async function executePipelineJobDirectly(
     }
 
     const encryptedToken = (repoRecord as any).users?.github_access_token_enc || null
+    await log(encryptedToken ? 'Repository credentials resolved' : 'No stored token; cloning as public repository')
 
-    // 2. Update stage: clone
-    await updateStageProgress({
-      runId,
-      stage: 'clone',
-      status: 'running',
-      retryCount: attemptsMade,
-    })
+    // 2. Stage: clone
+    await setStage('clone')
+    await log(`Cloning ${repoLabel} into isolated workspace`)
 
-    // 3. Checkout repository into namespaced isolated workspace
     const checkoutResult = await checkoutRepository(
       {
         pipelineRunId: runId,
@@ -75,34 +91,47 @@ export async function executePipelineJobDirectly(
       120000, // 2 minute clone timeout
     )
 
-    // 4. Update stage: diff
-    await updateStageProgress({
-      runId,
-      stage: 'diff',
-      status: 'running',
-    })
+    await log(
+      `Checkout complete | HEAD ${checkoutResult.afterSha.slice(0, 7)} | base ${checkoutResult.beforeSha.slice(0, 7)}`,
+      'success',
+    )
 
-    // 5. Generate ChangeSet from git diff
+    // 3. Stage: diff
+    await setStage('diff')
+    await log('Computing ChangeSet from git diff (name-status + numstat)')
+
     const changeset = await generateChangeSet(
       checkoutResult.workspaceDir,
       checkoutResult.beforeSha,
       checkoutResult.afterSha,
     )
 
-    // 6. Phase 4 — Documentation Generation & AI Synthesis
-    await updateStageProgress({ runId, stage: 'docgen', status: 'running' })
+    await log(
+      `ChangeSet ready | ${changeset.files.length} files | +${changeset.summary.added} added, ~${changeset.summary.modified} modified, -${changeset.summary.deleted} deleted`,
+      'success',
+    )
 
-    await generateAndPersistDocumentation(
+    // 4-6. Stages: docgen -> ai -> publish (ai/publish transitions come from docgen hooks)
+    await setStage('docgen')
+    await log('Analyzing workspace and building Universal Code Model')
+
+    const result = await generateAndPersistDocumentation(
       data.repositoryId,
-      `${data.owner}/${data.repo}`,
+      repoLabel,
       runId,
       data.afterSha,
       checkoutResult.workspaceDir,
       changeset,
+      {
+        onStage: setStage,
+        log: (message, level) => log(message, level),
+      },
     )
 
-    // 7. Mark publish stage running then complete the run
-    await updateStageProgress({ runId, stage: 'publish', status: 'running' })
+    await log(
+      `Documentation v${result.versionNumber} published | ${result.documents.length} artifacts | ${result.totalTokens} tokens`,
+      'success',
+    )
 
     await completePipelineRun({
       runId,
@@ -117,8 +146,8 @@ export async function executePipelineJobDirectly(
       repositoryId: data.repositoryId,
       pipelineRunId: runId,
       type: 'pipeline_success',
-      title: `Pipeline succeeded — ${data.owner}/${data.repo}`,
-      body: `Change detection & documentation pipeline for commit ${data.afterSha.slice(0, 7)} on \`${data.branch}\` completed successfully.`,
+      title: `Pipeline succeeded — ${repoLabel}`,
+      body: `Change detection & documentation pipeline for commit ${shortSha} on \`${data.branch}\` completed successfully.`,
       commitSha: data.afterSha,
       branch: data.branch,
     })
@@ -127,19 +156,21 @@ export async function executePipelineJobDirectly(
       repositoryId: data.repositoryId,
       pipelineRunId: runId,
       type: 'docs_generated',
-      title: `Docs generated — ${data.owner}/${data.repo}`,
-      body: `New documentation artifacts were generated for commit ${data.afterSha.slice(0, 7)}. Open the Generated Docs tab to view them.`,
+      title: `Docs generated — ${repoLabel}`,
+      body: `New documentation artifacts were generated for commit ${shortSha}. Open the Generated Docs tab to view them.`,
       commitSha: data.afterSha,
       branch: data.branch,
     })
 
     logger.info(
       { pipelineRunId: runId, filesChanged: changeset.files.length },
-      'Pipeline run & Phase 4 documentation generation completed successfully',
+      'Pipeline run & documentation generation completed successfully',
     )
   } catch (err: any) {
     const errorMessage = err.message || 'Worker pipeline job execution failed'
     logger.error({ pipelineRunId: runId, err: errorMessage }, 'Pipeline run failed')
+
+    await log(`Pipeline failed at stage '${currentStage}': ${errorMessage}`, 'error').catch(() => {})
 
     // Report failure to pipeline service (best-effort, do not throw)
     await completePipelineRun({
@@ -156,8 +187,8 @@ export async function executePipelineJobDirectly(
         repositoryId: data.repositoryId,
         pipelineRunId: runId,
         type: 'pipeline_failed',
-        title: `Pipeline failed — ${data.owner}/${data.repo}`,
-        body: `Pipeline for commit ${data.afterSha.slice(0, 7)} on \`${data.branch}\` failed: ${errorMessage.slice(0, 120)}`,
+        title: `Pipeline failed — ${repoLabel}`,
+        body: `Pipeline for commit ${shortSha} on \`${data.branch}\` failed: ${errorMessage.slice(0, 120)}`,
         commitSha: data.afterSha,
         branch: data.branch,
       })
