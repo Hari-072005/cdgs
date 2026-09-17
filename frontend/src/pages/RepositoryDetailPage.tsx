@@ -196,7 +196,10 @@ export default function RepositoryDetailPage() {
               setDocVersions([version])
             }
             if (docs.length > 0) {
-              setSelectedArtifactId(docs[0].id)
+              // Honour ?doc=<id> deep links (e.g. from the command palette)
+              const wanted = new URLSearchParams(window.location.search).get('doc')
+              const initial = (wanted && docs.find((d) => d.id === wanted)) || docs[0]
+              setSelectedArtifactId(initial.id)
             }
           })
           .catch(() => {
