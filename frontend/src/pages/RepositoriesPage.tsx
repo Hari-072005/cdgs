@@ -222,20 +222,35 @@ export default function RepositoriesPage() {
           </button>
         </div>
       ) : viewMode === 'table' ? (
-        <RepositoryTable
-          repositories={filteredRepos}
-          onDelete={(id) => { void handleDelete(id) }}
-          isDeleting={deleting}
-        />
+        <motion.div
+          key={`table-${filteredRepos.length}`}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <RepositoryTable
+            repositories={filteredRepos}
+            onDelete={(id) => { void handleDelete(id) }}
+            isDeleting={deleting}
+          />
+        </motion.div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredRepos.map((repo) => (
-            <RepositoryCard
+          {filteredRepos.map((repo, idx) => (
+            <motion.div
               key={repo.id}
-              repo={repo}
-              onDelete={(id) => { void handleDelete(id) }}
-              isDeleting={deleting === repo.id}
-            />
+              layout
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.24, delay: Math.min(idx * 0.045, 0.4), ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{ y: -2 }}
+            >
+              <RepositoryCard
+                repo={repo}
+                onDelete={(id) => { void handleDelete(id) }}
+                isDeleting={deleting === repo.id}
+              />
+            </motion.div>
           ))}
         </div>
       )}
