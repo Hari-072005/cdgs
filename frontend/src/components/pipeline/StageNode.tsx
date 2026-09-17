@@ -1,16 +1,18 @@
 import React from 'react'
-import { Webhook, Clock, GitBranch, Diff, FileText, Cpu, Rocket, CheckCircle2, XCircle, LoaderCircle } from 'lucide-react'
+import { motion } from 'framer-motion'
+import { Webhook, GitBranch, Diff, FileText, Cpu, Rocket, CheckCircle2, XCircle, LoaderCircle } from 'lucide-react'
 
 export interface StageInfo {
   id: string
   label: string
-  icon: React.ReactNode
   description: string
 }
 
+/** Canonical stage order. Must match the pipeline_runs.current_stage CHECK constraint. */
+export const STAGE_ORDER = ['webhook', 'clone', 'diff', 'docgen', 'ai', 'publish'] as const
+
 const STAGE_ICON_MAP: Record<string, React.ReactNode> = {
   webhook: <Webhook size={14} />,
-  queued:  <Clock size={14} />,
   clone:   <GitBranch size={14} />,
   diff:    <Diff size={14} />,
   docgen:  <FileText size={14} />,
@@ -29,8 +31,8 @@ interface StageNodeProps {
 }
 
 /**
- * Individual pipeline stage node — no emojis, Lucide icons.
- * Clean 8px border radius, status-aware colors.
+ * Individual pipeline stage node.
+ * Motion: staggered entry, pulsing ring while running, ripple on success, shake on failure.
  */
 const StageNode: React.FC<StageNodeProps> = ({
   stage,
@@ -41,16 +43,15 @@ const StageNode: React.FC<StageNodeProps> = ({
   isSelected = false,
   onClick,
 }) => {
-  const stageOrder = ['webhook', 'queued', 'clone', 'diff', 'docgen', 'ai', 'publish']
-  const currentIndex = stageOrder.indexOf(currentStageId.toLowerCase())
-  const nodeIndex = stageOrder.indexOf(stage.id.toLowerCase())
+  const currentIndex = STAGE_ORDER.indexOf(currentStageId.toLowerCase() as (typeof STAGE_ORDER)[number])
+  const nodeIndex = STAGE_ORDER.indexOf(stage.id.toLowerCase() as (typeof STAGE_ORDER)[number])
 
   const isCompleted = runStatus === 'success' || (currentIndex > nodeIndex && runStatus !== 'failed')
   const isCurrent = currentStageId.toLowerCase() === stage.id.toLowerCase() && runStatus !== 'success'
   const isFailed = isCurrent && runStatus === 'failed'
   const isRunning = isCurrent && (runStatus === 'running' || runStatus === 'retrying')
+  const isQueued = isCurrent && runStatus === 'queued'
 
-  // Status indicator
   const StatusIcon = isFailed
     ? <XCircle size={12} style={{ color: 'var(--status-error)' }} />
     : isCompleted
@@ -63,15 +64,45 @@ const StageNode: React.FC<StageNodeProps> = ({
 
   const statusLabel = isFailed ? 'Failed'
     : isRunning ? 'Running'
-    : isCurrent ? 'Queued'
+    : isQueued ? 'Queued'
     : isCompleted ? 'Done'
     : 'Pending'
 
+  const accentColor = isFailed
+    ? 'var(--status-error)'
+    : isCurrent
+    ? 'var(--accent)'
+    : isCompleted
+    ? 'var(--status-success)'
+    : 'var(--text-disabled)'
+
   return (
-    <div
+    <motion.div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick?.()
+        }
+      }}
       title={stage.description}
-      className="flex flex-col justify-between cursor-pointer transition-all duration-200 rounded-[8px]"
+      aria-pressed={isSelected}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        x: isFailed ? [0, -4, 4, -3, 3, 0] : 0,
+      }}
+      transition={{
+        opacity: { duration: 0.22, delay: index * 0.05 },
+        y: { duration: 0.22, delay: index * 0.05 },
+        x: { duration: 0.4, delay: 0.1 },
+      }}
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.98 }}
+      className="relative flex flex-col justify-between cursor-pointer rounded-[8px] outline-none"
       style={{
         minWidth: '112px',
         padding: '10px 12px',
@@ -94,19 +125,34 @@ const StageNode: React.FC<StageNodeProps> = ({
           : isCurrent
           ? '0 0 0 2px rgba(79,107,255,0.15)'
           : 'none',
-        transform: isSelected ? 'translateY(-1px)' : 'none',
       }}
     >
+      {/* Pulsing ring while running */}
+      {isRunning && (
+        <motion.span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-[8px] pointer-events-none"
+          style={{ border: '1px solid var(--accent)' }}
+          animate={{ scale: [1, 1.08, 1], opacity: [0.7, 0, 0.7] }}
+          transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+        />
+      )}
+
+      {/* One-shot ripple when the whole run succeeds */}
+      {runStatus === 'success' && nodeIndex === STAGE_ORDER.length - 1 && (
+        <motion.span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-[8px] pointer-events-none"
+          style={{ border: '2px solid var(--status-success)' }}
+          initial={{ scale: 0.9, opacity: 0.8 }}
+          animate={{ scale: 1.25, opacity: 0 }}
+          transition={{ duration: 0.9, ease: 'easeOut' }}
+        />
+      )}
+
       {/* Icon + status indicator */}
       <div className="flex items-center justify-between mb-2">
-        <span
-          style={{
-            color: isFailed ? 'var(--status-error)'
-              : isCurrent ? 'var(--accent)'
-              : isCompleted ? 'var(--status-success)'
-              : 'var(--text-disabled)',
-          }}
-        >
+        <span style={{ color: accentColor }}>
           {STAGE_ICON_MAP[stage.id] ?? <FileText size={14} />}
         </span>
         {StatusIcon}
@@ -147,7 +193,7 @@ const StageNode: React.FC<StageNodeProps> = ({
           </span>
         )}
       </div>
-    </div>
+    </motion.div>
   )
 }
 
