@@ -29,12 +29,37 @@ const JWT_MAX_AGE = 7 * 24 * 60 * 60 * 1000  // 7 days in ms
 const STATE_MAX_AGE = 10 * 60 * 1000           // 10 minutes in ms
 
 /**
+ * Resolves the OAuth redirect URI.
+ *
+ * Priority:
+ *   1. GITHUB_CALLBACK_URL from the environment (tunnels, proxies, custom domains)
+ *   2. Derived from the incoming request (honours X-Forwarded-* via trust proxy)
+ *   3. localhost fallback
+ */
+export function resolveOAuthCallbackUrl(req: Request): string {
+  if (config.github.callbackUrl) {
+    return config.github.callbackUrl
+  }
+
+  const forwardedProto = req.get('x-forwarded-proto')
+  const protocol = (forwardedProto ?? req.protocol ?? (config.isProduction ? 'https' : 'http'))
+    .split(',')[0]
+    .trim()
+  const host =
+    req.get('x-forwarded-host')?.split(',')[0].trim() ||
+    req.get('host') ||
+    `localhost:${config.port}`
+
+  return `${protocol}://${host}/api/v1/auth/github/callback`
+}
+
+/**
  * GET /api/v1/auth/github
  * Initiates the GitHub OAuth flow.
  * Generates a random state, stores it, sets a state cookie, redirects to GitHub.
  */
 export async function startOAuth(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
@@ -47,9 +72,12 @@ export async function startOAuth(
       maxAge: STATE_MAX_AGE,
     })
 
+    const redirectUri = resolveOAuthCallbackUrl(req)
+    logger.debug({ redirectUri }, 'Starting GitHub OAuth flow')
+
     const params = new URLSearchParams({
       client_id: config.github.clientId,
-      redirect_uri: `${config.isProduction ? 'https' : 'http'}://localhost:${config.port}/api/v1/auth/github/callback`,
+      redirect_uri: redirectUri,
       scope: config.github.scopes,
       state,
     })

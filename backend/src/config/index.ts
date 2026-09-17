@@ -68,6 +68,16 @@ const envSchema = z.object({
     .string()
     .min(1, 'GITHUB_CLIENT_SECRET is required'),
   GITHUB_WEBHOOK_SECRET: z.string().default(''),
+  /**
+   * Optional absolute OAuth callback URL. Required when the API is reached
+   * through a tunnel (ngrok), reverse proxy, or custom domain. When omitted,
+   * the callback is derived from the incoming request's host.
+   */
+  GITHUB_CALLBACK_URL: z
+    .string()
+    .url('GITHUB_CALLBACK_URL must be a valid absolute URL')
+    .optional()
+    .or(z.literal('')),
 
   // AI Providers (used in later phases)
   OPENAI_API_KEY: z.string().default(''),
@@ -136,6 +146,8 @@ export const config = {
     clientId: parsed.GITHUB_CLIENT_ID,
     clientSecret: parsed.GITHUB_CLIENT_SECRET,
     webhookSecret: parsed.GITHUB_WEBHOOK_SECRET,
+    /** Explicit OAuth callback URL, or null to derive from the request host */
+    callbackUrl: parsed.GITHUB_CALLBACK_URL || null,
     /** OAuth scopes — least privilege, do not expand */
     scopes: 'read:user user:email repo',
     authorizeUrl: 'https://github.com/login/oauth/authorize',

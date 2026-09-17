@@ -22,3 +22,9 @@ process.env.GITHUB_CLIENT_ID = 'test-github-client-id'
 process.env.GITHUB_CLIENT_SECRET = 'test-github-client-secret'
 process.env.FRONTEND_URL = 'http://localhost:5173'
 process.env.LOG_LEVEL = 'error'
+
+// Never let a developer's real AI keys leak into the test run.
+// An empty key makes getOpenAIClient() return null so every AI path
+// falls back to the deterministic AST engine without network calls.
+process.env.OPENAI_API_KEY = ''
+process.env.ANTHROPIC_API_KEY = ''

@@ -1,5 +1,23 @@
 FROM node:20-alpine
 
+# System dependencies:
+#   git       -> repository checkout in the pipeline worker
+#   chromium  -> Puppeteer PDF export (Alpine has no bundled Chrome)
+#   nss/freetype/harfbuzz/ttf-freefont -> Chromium rendering libraries
+RUN apk add --no-cache \
+      git \
+      chromium \
+      nss \
+      freetype \
+      harfbuzz \
+      ca-certificates \
+      ttf-freefont
+
+# Use the system Chromium instead of downloading a bundled binary
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    PUPPETEER_SKIP_DOWNLOAD=true \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+
 WORKDIR /app
 
 # Install deps first (better layer caching)

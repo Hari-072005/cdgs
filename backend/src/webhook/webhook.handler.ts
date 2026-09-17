@@ -25,8 +25,9 @@ export async function githubWebhookHandler(req: Request, res: Response): Promise
     return
   }
 
-  // Handle Buffer, string, or parsed JSON object
-  const isValid = verifyGitHubSignature(req.body, signature)
+  // Prefer the raw wire bytes captured by express.json's verify hook.
+  // Fall back to the parsed body only when rawBody is unavailable.
+  const isValid = verifyGitHubSignature(req.rawBody ?? req.body, signature)
   if (!isValid) {
     logger.warn({ eventType }, 'Webhook signature verification failed')
     res.status(401).json({ success: false, error: 'Invalid webhook signature' })

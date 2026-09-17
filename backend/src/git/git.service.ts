@@ -170,16 +170,45 @@ export async function checkoutRepository(
 }
 
 /**
+ * Windows marks git pack/object files read-only, which makes fs.rm fail with
+ * EPERM. Strip the attribute recursively before unlinking (best-effort).
+ */
+async function clearWindowsReadOnlyAttributes(dir: string): Promise<void> {
+  try {
+    await execFileAsync('attrib', ['-R', path.join(dir, '*'), '/S', '/D'], {
+      timeout: 15000,
+      windowsHide: true,
+    })
+  } catch {
+    // Best-effort only; fs.rm will retry regardless.
+  }
+}
+
+/**
  * Completely removes the temporary workspace directory for a pipeline job.
  * Runs inside a finally block to prevent resource leaks.
+ *
+ * Retries with back-off to survive transient EBUSY/EPERM errors when the git
+ * process has not yet released file handles (common on Windows).
  */
 export async function cleanupWorkspace(workspaceDir: string): Promise<void> {
   const rootWorkspace = workspaceDir.endsWith('repo') ? path.dirname(workspaceDir) : workspaceDir
+
+  // Safety guard: never remove anything outside our namespaced temp folder.
+  if (!rootWorkspace.includes('cdgs-pipeline')) return
+
   try {
-    if (rootWorkspace.includes('cdgs-pipeline')) {
-      await fs.rm(rootWorkspace, { recursive: true, force: true })
-      logger.info({ rootWorkspace }, 'Cleaned up pipeline workspace directory')
+    if (process.platform === 'win32') {
+      await clearWindowsReadOnlyAttributes(rootWorkspace)
     }
+
+    await fs.rm(rootWorkspace, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200,
+    })
+    logger.info({ rootWorkspace }, 'Cleaned up pipeline workspace directory')
   } catch (err) {
     logger.warn({ err, rootWorkspace }, 'Failed to cleanup workspace directory')
   }

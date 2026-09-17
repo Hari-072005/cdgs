@@ -435,6 +435,9 @@ export async function generateDocumentationPDF(opts: PDFExportOptions): Promise<
     logger.info({ repoFullName, versionNumber }, 'Launching Puppeteer PDF renderer')
     browser = await puppeteer.launch({
       headless: true,
+      // Use a system Chromium when provided (Docker/Alpine); otherwise fall back
+      // to Puppeteer's bundled browser.
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',

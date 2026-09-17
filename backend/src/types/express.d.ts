@@ -17,6 +17,11 @@ declare global {
     interface Request {
       /** Set by the `authenticate` middleware on protected routes. */
       user?: AuthUser
+      /**
+       * Exact request body bytes captured by the express.json `verify` hook.
+       * Required for GitHub webhook HMAC verification.
+       */
+      rawBody?: Buffer
     }
   }
 }

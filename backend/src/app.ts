@@ -1,4 +1,4 @@
-import express, { type Application } from 'express'
+import express, { type Application, type Request } from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import cookieParser from 'cookie-parser'
@@ -40,7 +40,17 @@ export function createApp(): Application {
   app.use(cookieParser(config.auth.cookieSecret))
 
   // ── Request parsing ───────────────────────────────────────
-  app.use(express.json({ limit: '1mb' }))
+  // The `verify` hook captures the exact wire bytes BEFORE JSON parsing.
+  // GitHub webhook HMAC signatures are computed over these bytes, so
+  // re-serialising the parsed object would break verification.
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buf) => {
+        ;(req as Request).rawBody = Buffer.from(buf)
+      },
+    }),
+  )
   app.use(express.urlencoded({ extended: true }))
 
   // ── Global rate limiter ───────────────────────────────────

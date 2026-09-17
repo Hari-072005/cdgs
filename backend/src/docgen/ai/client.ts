@@ -6,6 +6,11 @@ import { logger } from '../../logger'
 let openaiInstance: OpenAI | null = null
 
 export function getOpenAIClient(): OpenAI | null {
+  // Hard guarantee: unit tests never create a live client, regardless of .env.
+  if (config.isTest) {
+    return null
+  }
+
   const apiKey = config.ai.openaiApiKey
   if (!apiKey || apiKey.length < 10 || apiKey.includes('placeholder')) {
     return null

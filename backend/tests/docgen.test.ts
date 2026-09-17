@@ -1,5 +1,22 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { parseTypeScriptFile } from '../src/docgen/parsers/typescript.parser'
+
+// Belt-and-braces: even if an API key leaks into the environment, every AI
+// entry point resolves to the deterministic fallback with zero network I/O.
+vi.mock('../src/docgen/ai/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/docgen/ai/client')>()
+  return {
+    ...actual,
+    getOpenAIClient: vi.fn(() => null),
+    isAIConfigured: vi.fn(() => false),
+    callOpenAIStructured: vi.fn(async () => ({
+      data: null,
+      modelUsed: 'deterministic-ast-engine',
+      tokensUsed: 0,
+      cached: false,
+    })),
+  }
+})
 import { parsePythonFile } from '../src/docgen/parsers/python.parser'
 import { parseJavaFile } from '../src/docgen/parsers/java.parser'
 import { parseDatabaseFile } from '../src/docgen/parsers/database.parser'
