@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { api, getErrorMessage } from '../lib/api'
 import type { Repository } from '../components/RepositoryCard'

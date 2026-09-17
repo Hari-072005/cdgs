@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { useEffect, type ReactNode } from 'react'
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
+import { motion } from 'framer-motion'
 import { useAuth } from './hooks/useAuth'
 import { initTheme } from './lib/theme'
 import BaseLayout from './components/layout/BaseLayout'
@@ -24,6 +25,24 @@ function AppInitialiser() {
     initTheme()
   }, [])
   return null
+}
+
+/**
+ * Smooth fade + slide-in on route entry. Keyed by pathname so navigating
+ * between sibling routes that share a component still re-animates.
+ */
+function PageTransition({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  return (
+    <motion.div
+      key={location.pathname}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+    >
+      {children}
+    </motion.div>
+  )
 }
 
 /**
@@ -67,17 +86,17 @@ export default function App() {
       <Routes>
         {/* Public layout */}
         <Route element={<BaseLayout />}>
-          <Route path="/" element={<LandingPage />} />
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/" element={<PageTransition><LandingPage /></PageTransition>} />
+          <Route path="/login" element={<PageTransition><LoginPage /></PageTransition>} />
         </Route>
 
         {/* Protected layout */}
         <Route element={<BaseLayout />}>
           <Route element={<ProtectedRoute />}>
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/repositories" element={<RepositoriesPage />} />
-            <Route path="/repositories/:id" element={<RepositoryDetailPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/dashboard" element={<PageTransition><DashboardPage /></PageTransition>} />
+            <Route path="/repositories" element={<PageTransition><RepositoriesPage /></PageTransition>} />
+            <Route path="/repositories/:id" element={<PageTransition><RepositoryDetailPage /></PageTransition>} />
+            <Route path="/profile" element={<PageTransition><ProfilePage /></PageTransition>} />
           </Route>
         </Route>
       </Routes>
