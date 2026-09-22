@@ -116,6 +116,21 @@ export async function checkoutRepository(
       'Cloning repository into isolated workspace',
     )
 
+    // Guard: remove stale repoDir if it exists from a previously interrupted run.
+    // On Windows, git pack/object files are read-only — strip the attribute before
+    // attempting removal to avoid EPERM errors.
+    try {
+      await fs.access(repoDir)
+      // Directory exists — clear Windows read-only bits then force-remove.
+      if (process.platform === 'win32') {
+        await clearWindowsReadOnlyAttributes(repoDir)
+      }
+      await fs.rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      logger.info({ repoDir }, 'Removed stale clone directory before re-cloning')
+    } catch {
+      // fs.access threw → directory does not exist, nothing to clean.
+    }
+
     await runGitCommand(['clone', '--no-single-branch', cloneUrl, repoDir], workspaceDir, timeoutMs)
 
     // Remove credential-bearing remote URL from git config immediately (§21)

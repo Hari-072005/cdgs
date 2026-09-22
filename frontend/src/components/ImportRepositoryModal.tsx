@@ -77,15 +77,15 @@ export default function ImportRepositoryModal({
       const res = await api.post<{ success: boolean; data: { repository: Repository } }>(
         '/repositories',
         {
-          githubRepoId: ghRepo.id,
+          github_repo_id: ghRepo.id,
           name: ghRepo.name,
           owner: ghRepo.owner.login,
-          fullName: ghRepo.full_name,
+          full_name: ghRepo.full_name,
           description: ghRepo.description,
-          isPrivate: ghRepo.private,
-          defaultBranch: ghRepo.default_branch,
+          is_private: ghRepo.private,
+          default_branch: ghRepo.default_branch,
           language: ghRepo.language,
-          htmlUrl: ghRepo.html_url,
+          html_url: ghRepo.html_url,
         },
       )
       onImported(res.data.data.repository)
